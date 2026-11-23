@@ -50,6 +50,4 @@ def handle_result(args, result, target_window_id, boss):
         cwd,
         "-c",
         "tui.fullscreen_transcript=true",
-        "-c",
-        'tui.notification_method="osc9"',
     )

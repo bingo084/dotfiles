@@ -12,13 +12,21 @@
     refreshPeriod = "168h"
 [".config/bat/themes"]
     type = "archive"
-    url = "{{ .github }}/catppuccin/bat/archive/main.zip"
+    urls = [
+        "https://github.com/catppuccin/bat/archive/main.zip",
+        "https://gh-proxy.com/https://github.com/catppuccin/bat/archive/main.zip",
+        "https://ghproxy.net/https://github.com/catppuccin/bat/archive/main.zip",
+    ]
     stripComponents = 2
     include = ["*/themes/*"]
     refreshPeriod = "168h"
 [".config/btop/themes"]
     type = "archive"
-    url = "{{ .github }}/catppuccin/btop/releases/latest/download/themes.tar.gz"
+    urls = [
+        "https://github.com/catppuccin/btop/releases/latest/download/themes.tar.gz",
+        "https://gh-proxy.com/https://github.com/catppuccin/btop/releases/latest/download/themes.tar.gz",
+        "https://ghproxy.net/https://github.com/catppuccin/btop/releases/latest/download/themes.tar.gz",
+    ]
     stripComponents = 1
     refreshPeriod = "168h"
 [".config/mihomo"]
@@ -28,7 +36,11 @@
     clone.args = ["-c", "include.path=../.gitconfig"]
 [".config/git/themes/catppuccin.gitconfig"]
     type = "file"
-    url = "{{ .githubRaw }}/catppuccin/delta/main/catppuccin.gitconfig"
+    urls = [
+        "https://raw.githubusercontent.com/catppuccin/delta/main/catppuccin.gitconfig",
+        "https://gh-proxy.com/https://raw.githubusercontent.com/catppuccin/delta/main/catppuccin.gitconfig",
+        "https://ghproxy.net/https://raw.githubusercontent.com/catppuccin/delta/main/catppuccin.gitconfig",
+    ]
     refreshPeriod = "168h"
 [".face"]
     type = "file"

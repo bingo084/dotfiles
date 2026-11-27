@@ -6,9 +6,6 @@ progress = true
 {{- else }}
     SSH_AUTH_SOCK = {{ joinPath (env "TMPDIR" | default "/tmp") (printf "rbw-%s/ssh-agent-socket" .chezmoi.uid) | quote }}
 {{- end }}
-[data]
-    github = "https://ghfast.top/https://github.com"
-    githubRaw = "https://ghfast.top/https://raw.githubusercontent.com"
 [add]
     templateSymlinks = true
 [edit]

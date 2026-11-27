@@ -1,1 +1,3 @@
 /.config/fcitx5/conf/cached_layouts
+/.config/mark-shot/*
+!/.config/mark-shot/config.json

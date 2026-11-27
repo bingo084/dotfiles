@@ -1,0 +1,268 @@
+{
+  "annotation": {
+    "defaultColor": "#FF4D4D",
+    "defaultTool": "move",
+    "fileDefaultTool": "move",
+    "fullscreenDefaultTool": "move"
+  },
+  "capture": {
+    "doubleClickAction": "copy",
+    "freezeScope": "all-screens",
+    "hideOwnWindows": false,
+    "includeCursor": false,
+    "middleClickAction": "pin",
+    "selectionHistory": [
+      {
+        "h": 1038,
+        "w": 1908,
+        "x": 6,
+        "y": 36
+      },
+      {
+        "h": 881,
+        "w": 1392,
+        "x": 20,
+        "y": 162
+      },
+      {
+        "h": 361,
+        "w": 882,
+        "x": 1878,
+        "y": 421
+      },
+      {
+        "h": 149,
+        "w": 569,
+        "x": 1776,
+        "y": 715
+      },
+      {
+        "h": 243,
+        "w": 391,
+        "x": 2359,
+        "y": 2
+      },
+      {
+        "h": 285,
+        "w": 426,
+        "x": 2285,
+        "y": 21
+      },
+      {
+        "h": 587,
+        "w": 520,
+        "x": 2027,
+        "y": 0
+      },
+      {
+        "h": 471,
+        "w": 401,
+        "x": 2421,
+        "y": 0
+      },
+      {
+        "h": 360,
+        "w": 533,
+        "x": 2325,
+        "y": 198
+      },
+      {
+        "h": 455,
+        "w": 459,
+        "x": 1221,
+        "y": 28
+      }
+    ],
+    "selectionLoupe": {
+      "enabled": false
+    },
+    "wayland": {
+      "kde": {
+        "kwinScreenshot": {
+          "enabled": true
+        }
+      }
+    }
+  },
+  "clipboard": {
+    "image": {
+      "mode": "image/png",
+      "thresholdM": 4
+    }
+  },
+  "codeScan": {
+    "command": "",
+    "provider": "auto",
+    "timeoutMs": 15000
+  },
+  "debug": {
+    "enabled": false,
+    "logPath": "/tmp/mark-shot-scroll.log"
+  },
+  "env": {},
+  "export": {
+    "imageFrame": {
+      "cornerRadius": 18,
+      "enabled": false,
+      "padding": 112,
+      "shadowOffsetY": 28,
+      "shadowOpacity": 0.32,
+      "shadowRadius": 72
+    }
+  },
+  "globalHotkeys": {
+    "capture": "Ctrl+Alt+S",
+    "enabled": false,
+    "fullscreen": ""
+  },
+  "ocr": {
+    "backend": "rapidocr",
+    "command": "",
+    "enabled": true,
+    "provider": "auto",
+    "resultPanel": true,
+    "timeoutMs": 30000
+  },
+  "pinnedWindow": {
+    "alwaysOnTop": true,
+    "autoOcr": true,
+    "border": true,
+    "borderColor": "#5EEAD4",
+    "borderEnabled": true,
+    "borderWidth": 2,
+    "shadowEnabled": false,
+    "textSelectionCopyEnabled": true
+  },
+  "recording": {
+    "storage": {
+      "gifDirectory": "/home/bingo/Pictures/mark-shot/gifs",
+      "videoDirectory": "/home/bingo/Pictures/mark-shot/videos"
+    }
+  },
+  "save": {
+    "pathTemplate": "{pictures}/mark-shot/mark-shot-{datetime}.png"
+  },
+  "scrollCapture": {
+    "frame": 5,
+    "frameEnabled": true,
+    "frameGap": 5,
+    "hidePreviewDuringCapture": false,
+    "previewGap": 5
+  },
+  "shortcuts": {
+    "actions": {
+      "cancel": "Esc",
+      "clear": "",
+      "copy": "Ctrl+C",
+      "extensions": "",
+      "ocrCopy": "",
+      "openWith": "",
+      "pin": "Ctrl+P",
+      "redo": "Ctrl+Y",
+      "save": "Ctrl+S",
+      "scrollCapture": "",
+      "settings": "",
+      "toggleCaptureScope": "F",
+      "toggleToolbarLayout": "",
+      "translate": "Ctrl+T",
+      "undo": "Ctrl+Z",
+      "upload": "Ctrl+U"
+    },
+    "startup": {
+      "codeScanner": "Q",
+      "colorPicker": "C",
+      "displayCapture": "D",
+      "gifRecorder": "G",
+      "ruler": "R",
+      "videoRecorder": "V"
+    },
+    "tools": {
+      "arrow": "A",
+      "ellipse": "E",
+      "highlighter": "H",
+      "laser": "G",
+      "line": "L",
+      "magnifier": "Z",
+      "mosaic": "M",
+      "move": "V",
+      "number": "N",
+      "pen": "P",
+      "rectangle": "R",
+      "select": "S",
+      "text": "T"
+    }
+  },
+  "startup": {
+    "launchOnStartup": false
+  },
+  "toolbar": {
+    "fontSize": 11,
+    "iconSize": 22
+  },
+  "translation": {
+    "anthropic": {
+      "apiKey": "",
+      "endpoint": "",
+      "model": "",
+      "systemPrompt": ""
+    },
+    "apiBase": "https://api.openai.com/v1",
+    "apiKey": "",
+    "apiKeyEnv": "OPENAI_API_KEY",
+    "autoAfterOcr": false,
+    "baidu": {
+      "appId": "",
+      "appKey": ""
+    },
+    "command": "",
+    "gemini": {
+      "apiKey": "",
+      "endpoint": "",
+      "model": "",
+      "systemPrompt": ""
+    },
+    "model": "gpt-4o-mini",
+    "provider": "auto",
+    "systemPrompt": "",
+    "targetLanguage": "Simplified Chinese",
+    "temperature": 0.2,
+    "tencent": {
+      "region": "ap-guangzhou",
+      "secretId": "",
+      "secretKey": ""
+    },
+    "timeoutMs": 60000,
+    "timeoutSeconds": 60,
+    "youdao": {
+      "appKey": "",
+      "appSecret": ""
+    }
+  },
+  "ui": {
+    "language": "chinese",
+    "theme": "system"
+  },
+  "upload": {
+    "command": "",
+    "env": {},
+    "timeoutMs": 30000
+  },
+  "windowDetection": {
+    "command": "mark-shot-window-detection-niri",
+    "enabled": true,
+    "env": {},
+    "timeoutMs": 1000,
+    "workingDirectory": ""
+  },
+  "windows": {
+    "hotkeys": {
+      "capture": "Ctrl+Alt+S",
+      "enabled": false,
+      "fullscreen": ""
+    },
+    "tray": {
+      "autoStart": false,
+      "enabled": false
+    }
+  }
+}

@@ -45,7 +45,7 @@ add_config() {
         mv -- "$storage" "$target"
         exit 1
     fi
-    printf 'Added. Review and commit the configuration and symlink declaration together.\n'
+    printf 'Added. Automatic sync starts after you review and commit the configuration and symlink declaration together.\n'
 }
 
 commit_configs() {
@@ -61,20 +61,32 @@ commit_configs() {
 
     cd -- "$(chezmoi source-path)"
 
+    # A committed symlink declaration is the baseline for automatic sync.
+    paths=()
+    while IFS= read -r link; do
+        path=${link#'{{ .chezmoi.sourceDir }}/'}
+        if [[ -e "$path" || -n $(git ls-files -- ":(literal)$path") ]]; then
+            paths+=(":(literal)$path")
+        fi
+    done < <(git grep --no-color -h '^{{ \.chezmoi\.sourceDir }}/\.app-configs/' HEAD -- '*symlink_*.tmpl')
+
     if $preview; then
-        git status --short --untracked-files=all -- .app-configs/
+        if (( ${#paths[@]} )); then
+            git status --short --untracked-files=all -- "${paths[@]}"
+        fi
+        printf 'Only configurations with committed symlink declarations are included.\n'
         $push && printf 'Would push the current branch, including other pending commits.\n'
         return 0
     fi
 
     # Also handle tracked deletions when the directory no longer exists.
-    if [[ -d .app-configs || -n $(git ls-files -- .app-configs/) ]]; then
-        git add --intent-to-add --all -- .app-configs/
+    if (( ${#paths[@]} )); then
+        git add --intent-to-add --all -- "${paths[@]}"
     fi
-    if git diff --quiet HEAD -- .app-configs/; then
-        printf 'No application configuration changes.\n'
+    if (( ${#paths[@]} == 0 )) || git diff --quiet HEAD -- "${paths[@]}"; then
+        printf 'No reviewed application configuration changes.\n'
     else
-        git commit --only -m 'chore(dotfiles): sync application configs' -- .app-configs/
+        git commit --only -m 'chore(dotfiles): sync application configs' -- "${paths[@]}"
     fi
 
     # Retry a previously failed push even when there are no new file changes.

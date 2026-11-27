@@ -81,7 +81,7 @@ commit_configs() {
 
     # Also handle tracked deletions when the directory no longer exists.
     if (( ${#paths[@]} )); then
-        git add --intent-to-add --all -- "${paths[@]}"
+        git add --all -- "${paths[@]}"
     fi
     if (( ${#paths[@]} == 0 )) || git diff --quiet HEAD -- "${paths[@]}"; then
         printf 'No reviewed application configuration changes.\n'

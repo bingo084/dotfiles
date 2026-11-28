@@ -160,7 +160,6 @@ arch = [
   # Window manager
   { name = "hyprland", deps = [
     "hdrop-git",
-    "hypridle",
     "hyprlock",
     "hyprpicker",
     "hyprshutdown",

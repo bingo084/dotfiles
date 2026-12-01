@@ -200,7 +200,7 @@ layout {
     }
 }
 
-spawn-at-startup "hyprlock"
+spawn-sh-at-startup "exec qs --no-duplicate --path ~/.config/quickshell/lock/shell.qml"
 spawn-at-startup "sh" "-c" "gtk-launch \"$(xdg-settings get default-web-browser)\""
 spawn-at-startup "Telegram"
 // Auto start rbw-agent to handle ssh agent requests

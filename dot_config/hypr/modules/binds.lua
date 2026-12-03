@@ -24,10 +24,10 @@ hl.config({
 -- https://wiki.hypr.land/Configuring/Basics/Binds/
 -- Applications
 global_exec("SUPER + RETURN", "kitty")
-global_exec("SUPER + SPACE", "rofi -show")
+global_exec("SUPER + SPACE", "qs ipc call launcher toggle")
 global_exec("SUPER + B", "google-chrome-stable")
 global_exec("SUPER + E", "nautilus")
-global_exec("ALT + V", "cliphist list | rofi -dmenu | cliphist decode | wl-copy && wtype-paste")
+global_exec("ALT + V", "qs ipc call launcher clipboard")
 -- Screenshots
 global_exec("PRINT", "mark-shot")
 global_exec("SUPER + P", "mark-shot")

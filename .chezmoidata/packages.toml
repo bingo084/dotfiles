@@ -30,7 +30,6 @@ arch = [
   "network-manager-applet", # Network
   "polkit-kde-agent",       # Authentication agent
   "power-profiles-daemon",  # Power management
-  "rofi",                   # App launcher
   "scrcpy",                 # Android real-time screencast control tool
   "sddm",                   # Login manager
   "seahorse",               # Keyring manager and sudo askpass

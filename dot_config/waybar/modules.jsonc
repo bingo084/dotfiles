@@ -49,7 +49,7 @@
     },
     "custom/appmenu": {
         "format": "",
-        "on-click": "sleep 0.1 && launch rofi -show",
+        "on-click": "qs ipc call launcher toggle",
         "tooltip": false
     },
     "custom/exit": {

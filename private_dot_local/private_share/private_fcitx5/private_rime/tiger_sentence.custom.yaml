@@ -1,5 +1,9 @@
 # 个人快捷键及虎整辅助功能：小鹤反查、统计、拆分、Emoji。
 patch:
+  # Ctrl+b/f 转发的 Up/Down 移动高亮，直接按上下键由 key_binder 翻页。
+  selector/bindings:
+    Up: previous_candidate
+    Down: next_candidate
   engine/segmentors/@before 0: matcher
   engine/processors:
   - lua_processor@*zqj_stats_proc

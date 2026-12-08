@@ -3,12 +3,17 @@ patch:
     - schema: sbfd
     - schema: tiger_sentence
   switcher/caption: "〔方案选单〕"
-  key_binder/bindings/+:
-    - {accept: Control+p, send: Page_Up, when: has_menu}
-    - {accept: Control+n, send: Page_Down, when: has_menu}
-    - {accept: Up, send: Page_Up, when: has_menu}
-    - {accept: Down, send: Page_Down, when: has_menu}
-    - {accept: Control+b, send: Up, when: has_menu}
-    - {accept: Control+f, send: Down, when: has_menu}
-    - {accept: Left, send: Up, when: has_menu}
-    - {accept: Right, send: Down, when: has_menu}
+  # 选单的 key_binder 会先处理这四条默认 Emacs 绑定。
+  key_binder/bindings/@0/when: never  # Control+p
+  key_binder/bindings/@1/when: never  # Control+n
+  key_binder/bindings/@2/when: never  # Control+b
+  key_binder/bindings/@3/when: never  # Control+f
+  # 直接执行选单动作，兼容 xremap 转发的方向键。
+  selector/bindings/Control+b: previous_candidate
+  selector/bindings/Control+f: next_candidate
+  selector/bindings/Control+p: previous_page
+  selector/bindings/Control+n: next_page
+  selector/bindings/Left: previous_candidate
+  selector/bindings/Right: next_candidate
+  selector/bindings/Up: previous_page
+  selector/bindings/Down: next_page

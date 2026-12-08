@@ -20,12 +20,9 @@ Library/
 .config/fontconfig/
 .config/systemd
 .config/environment.d
-.config/swaync/
-.config/waybar/
 .config/wal/
 .config/hypr/
 .config/xremap/
-.config/swaylock/
 .config/paru/
 {{- end }}
 

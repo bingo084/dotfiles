@@ -33,7 +33,6 @@ arch = [
   "scrcpy",                 # Android real-time screencast control tool
   "sddm",                   # Login manager
   "seahorse",               # Keyring manager and sudo askpass
-  "swaylock-effects",       # Lock screen
   "udiskie",                # Automatically mounting
   "wtype",                  # Simulate paste shortcuts
   "xremap-wlroots-bin",
@@ -107,17 +106,12 @@ arch = [
   "pkgstats",
   # Sound
   "pavucontrol",    # Simple GTK volume control tool ("mixer") for PulseAudio.
+  "playerctl",      # Media keys in Niri and Hyprland
   "pipewire-alsa",  # Low-latency audio/video router and processor - ALSA configuration
   "pipewire-audio", # Low-latency audio/video router and processor - Audio support
   "pipewire-pulse", # Low-latency audio/video router and processor - PulseAudio replacement
   "sof-firmware",   # Sound Open Firmware
   # Status bar
-  { name = "aylurs-gtk-shell", deps = [
-    "dart-sass",        # Compile scss
-    "libastal-meta",    # Library for astal
-    "libgtop",          # Library for collecting system monitoring data
-    "otf-font-awesome", # Bar icons
-  ] },
   { name = "quickshell", deps = [
     "cava",           # Media spectrum
     "iw",             # Wi-Fi link information

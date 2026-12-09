@@ -1,47 +1,55 @@
 #!/bin/sh
+set -eu
 
-# Not running in the chezmoi init, exit
-[ "$CHEZMOI_COMMAND" != "init" ] && exit 0
+if command -v rbw >/dev/null 2>&1 &&
+   config=$(rbw config show 2>/dev/null) &&
+   printf '%s\n' "$config" | grep -Eq '"email"[[:space:]]*:[[:space:]]*"[^"]+"'; then
+  exit 0
+fi
 
-# Check if 'rbw' command exists
-if command -v rbw >/dev/null 2>&1; then
-  echo ":: rbw is already installed, proceeding to initialize..."
-else
+run_step() {
+  step=$1
+  shift
+  "$@" || {
+    status=$?
+    printf 'rbw setup: %s failed (exit %s)\n' "$step" "$status" >&2
+    exit "$status"
+  }
+}
+
+read_setting() {
+  value=$1
+  if [ -z "$value" ] && [ -t 0 ]; then
+    printf 'Enter %s: ' "$3" >&2
+    IFS= run_step "reading $2" read -r value
+  fi
+  if [ -z "$value" ]; then
+    printf 'rbw setup: %s is required\n' "$2" >&2
+    return 1
+  fi
+  printf '%s\n' "$value"
+}
+
+domain=$(read_setting "${VAULTWARDEN_DOMAIN:-}" VAULTWARDEN_DOMAIN 'Vaultwarden domain')
+email=$(read_setting "${VAULTWARDEN_EMAIL:-}" VAULTWARDEN_EMAIL 'Vaultwarden email')
+
+if ! command -v rbw >/dev/null 2>&1; then
   echo ":: Installing rbw..."
 
-  # Determine the OS and install rbw
-  case "$(uname -s)" in
-  Darwin)
-    brew install rbw
-    ;;
-  Linux)
-    # Check if the system is Arch Linux
-    if [ -f /etc/arch-release ] || grep -qi 'ID=arch' /etc/os-release; then
-      sudo pacman -S --noconfirm rbw
-    else
-      echo ":: Unsupported Linux distribution"
-      exit 1
-    fi
-    ;;
-  *)
-    echo ":: Unsupported OS"
+  platform=$(uname -s)
+  if [ "$platform" = Darwin ]; then
+    run_step 'brew install rbw' brew install rbw
+  elif [ "$platform" = Linux ] && { [ -f /etc/arch-release ] || grep -qi 'ID=arch' /etc/os-release; }; then
+    run_step 'pacman install rbw' sudo pacman -S --noconfirm rbw
+  else
+    printf 'rbw setup: unsupported platform (%s)\n' "$platform" >&2
     exit 1
-    ;;
-  esac
+  fi
 fi
 
-if [ -z "${VAULTWARDEN_DOMAIN:-}" ]; then
-  read -rp "Enter vaultwarden domain: " VAULTWARDEN_DOMAIN
-fi
-
-if [ -z "${VAULTWARDEN_EMAIL:-}" ]; then
-  read -rp "Enter vaultwarden email: " VAULTWARDEN_EMAIL
-fi
-
-# Initialize rbw with the provided configuration
 echo ":: Initializing rbw..."
-rbw config set base_url "https://$VAULTWARDEN_DOMAIN"
-rbw config set email "$VAULTWARDEN_EMAIL"
-rbw unlock
+run_step 'rbw config set base_url' rbw config set base_url "https://$domain"
+run_step 'rbw config set email' rbw config set email "$email"
+run_step 'rbw unlock' rbw unlock
 
 echo ":: rbw setup completed."

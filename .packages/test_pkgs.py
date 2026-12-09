@@ -41,6 +41,13 @@ elif tool == "pacman" and args == ["-Qqe"]:
             print(name)
 elif tool == "pacman" and args == ["-Q", "python", "python-tomlkit"]:
     sys.exit(0 if all(name in installed for name in args[1:]) else 1)
+elif tool == "pacman" and args == ["-Sl"]:
+    if os.environ.get("PKGS_TEST_NO_SYNC_DATABASES"):
+        sys.exit(1)
+    print("extra desktop-tool 1.0-1")
+    print("core linux-headers 1.0-1 [installed]")
+    print("extra niri 1.0-1")
+    print("extra unlisted-tool 1.0-1 [installed]")
 elif tool == "sudo" and args == ["pacman", "-S", "--needed", "--noconfirm", "python", "python-tomlkit"]:
     installed.update({name: False for name in args[-2:]})
     state.write_text(json.dumps(installed))
@@ -94,8 +101,12 @@ class PkgsTest(unittest.TestCase):
 
     def test_inventory_distinguishes_alternatives_inactive_entries_and_dependencies(self):
         self.assertEqual(self.cli("extras", "--names").splitlines(), ["unlisted-tool"])
-        self.assertNotIn("Installed as", self.cli("extras").splitlines()[0])
-        self.assertIn("Installed as", self.cli("extras", "--all").splitlines()[0])
+        extras = self.cli("extras")
+        self.assertNotIn("Installed as", extras.splitlines()[0])
+        self.assertRegex(extras, r"unlisted-tool\s+1.0-1\s+extra\s+unlisted")
+        all_extras = self.cli("extras", "--all")
+        self.assertIn("Installed as", all_extras.splitlines()[0])
+        self.assertRegex(all_extras, r"unlisted-library\s+1.0-1\s+dependency\s+foreign\s+unlisted")
         self.assertEqual(self.cli("extras", "--all", "--names").splitlines(),
                          ["unlisted-library", "unlisted-tool"])
         self.assertIn("inactive (requires installed package linux)", self.cli("extras", "--inactive"))
@@ -103,12 +114,45 @@ class PkgsTest(unittest.TestCase):
         self.assertNotIn("Installed package", listing.splitlines()[0])
         self.assertIn("Note", listing.splitlines()[0])
         self.assertIn("Use this for the desktop", listing)
-        self.assertRegex(listing, r"niri → niri-git\s+installed\s+1.0-1")
+        self.assertRegex(listing, r"niri → niri-git\s+installed\s+1.0-1\s+explicit\s+foreign")
+        self.assertIn("2 foreign", self.cli("status"))
         self.assertNotIn("linux-headers", self.cli("plan"))
         self.env["COLUMNS"] = "55"
         narrow_listing = self.cli("list")
         self.assertNotIn("Note", narrow_listing.splitlines()[0])
         self.assertNotIn("Use this for the desktop", narrow_listing)
+        self.assertFalse(self.log.exists())
+
+    def test_list_filters_notes_even_when_hidden_and_matches_aliases(self):
+        self.env["COLUMNS"] = "55"
+        listing = self.cli("list", "USE THIS")
+        self.assertIn("desktop-tool", listing)
+        self.assertNotIn("desktop-addon", listing)
+        self.assertNotIn("Note", listing.splitlines()[0])
+        self.assertIn("niri → niri-git", self.cli("list", "niri-git"))
+        self.assertIn("No declarations match", self.cli("list", "unknown"))
+        self.assertIn("linux-headers", self.cli("list", "--all", "linux"))
+
+    def test_inventory_remains_available_without_sync_databases(self):
+        self.env["PKGS_TEST_NO_SYNC_DATABASES"] = "1"
+        self.assertRegex(self.cli("list", "niri"), r"explicit\s+unknown")
+        self.assertRegex(self.cli("extras"), r"unlisted-tool\s+1.0-1\s+unknown")
+        self.assertNotIn("foreign", self.cli("status"))
+
+    def test_show_includes_package_details_and_local_repository(self):
+        tool = self.cli("show", "desktop-tool")
+        self.assertRegex(tool, r"Repository\s+extra")
+        self.assertRegex(tool, r"Addons\s+desktop-addon, linux-headers")
+        self.assertRegex(tool, r"Note\s+Use this for the desktop")
+        addon = self.cli("show", "linux-headers")
+        self.assertRegex(addon, r"Addon of\s+desktop-tool")
+        self.assertRegex(addon, r"Requires installed\s+linux")
+        self.assertRegex(addon, r"Status\s+inactive")
+        alternative = self.cli("show", "niri-git")
+        self.assertRegex(alternative, r"Package\s+niri\n")
+        self.assertRegex(alternative, r"Installed package\s+niri-git")
+        self.assertRegex(alternative, r"Repository\s+foreign")
+        self.assertRegex(self.cli("show", "unlisted-tool"), r"Manifest\s+unlisted")
         self.assertFalse(self.log.exists())
 
     def test_addons_follow_their_declared_owner(self):
@@ -127,9 +171,40 @@ class PkgsTest(unittest.TestCase):
         self.assertFalse(self.log.exists())
 
     def test_removing_a_package_declaration_also_removes_its_addons(self):
-        self.manifest.write_text('niri.accept = ["niri-git"]\n')
+        self.assertIn("-desktop-tool = {", self.cli("remove", "desktop-tool"))
+        self.assertEqual(self.manifest.read_text().strip(), 'niri.accept = ["niri-git"]')
         self.assertIn("All active declarations are installed", self.cli("plan"))
         self.assertNotIn("desktop-addon", self.cli("list", "--all"))
+        self.assertFalse(self.log.exists())
+
+    def test_add_inserts_by_name_and_preserves_comments_and_existing_packages(self):
+        source = '#:schema ./packages.schema.json\n\n# Desktop tools\n' + MANIFEST.lstrip()
+        self.manifest.write_text(source)
+        self.manifest.chmod(0o640)
+        installed_before = self.installed.read_bytes()
+        self.assertIn("+abc = {}", self.cli("add", "abc"))
+        expected = source.replace("# Desktop tools", "abc = {}\n# Desktop tools")
+        self.assertEqual(self.manifest.read_text(), expected)
+        self.assertEqual(self.manifest.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(self.installed.read_bytes(), installed_before)
+
+        for name in ("abc", "desktop-addon", "niri-git"):
+            with self.assertRaises(subprocess.CalledProcessError) as failure:
+                self.cli("add", name)
+            self.assertIn("already declared", failure.exception.stderr)
+        self.assertEqual(self.manifest.read_text(), expected)
+
+        note_entry = r'"abc.tool".note = "用途：\"预览\""'
+        self.assertIn(f"+{note_entry}", self.cli("add", "abc.tool", "--note", '用途："预览"'))
+        self.assertEqual(self.manifest.read_text(), expected.replace("# Desktop tools",
+                                                                    f"{note_entry}\n# Desktop tools"))
+        self.assertIn('用途："预览"', self.cli("list"))
+
+    def test_removing_the_last_dotted_addon_preserves_its_owner(self):
+        self.manifest.write_text("desktop-tool.addons.desktop-addon = {}\n" +
+                                 'niri.accept = ["niri-git"]\n')
+        self.assertIn("+desktop-tool = {}", self.cli("remove", "desktop-addon"))
+        self.assertEqual(self.manifest.read_text(), 'desktop-tool = {}\nniri.accept = ["niri-git"]\n')
         self.assertFalse(self.log.exists())
 
     @unittest.skipUnless(shutil.which("chezmoi"), "chezmoi is required for the hook test")

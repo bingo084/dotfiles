@@ -2,12 +2,17 @@
 
 import argparse
 from dataclasses import dataclass
+from difflib import unified_diff
+import fcntl
+import os
 from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
+from tempfile import NamedTemporaryFile
 import unicodedata
 
 
@@ -133,17 +138,33 @@ def resolve_package(declaration, installed, conditions, *, as_dependency=False, 
                    declaration.alternatives, declaration.note)
 
 
-def load_manifest(path, installed):
+def parse_manifest(path, source):
     try:
         import tomlkit
     except ModuleNotFoundError as error:
         raise ValueError("python-tomlkit is required. Install it with pacman.") from error
 
     try:
-        document = tomlkit.parse(path.read_text(encoding="utf-8")).unwrap()
+        return tomlkit.parse(source)
     except tomlkit.exceptions.ParseError as error:
         raise ValueError(f"{path}: {error}") from error
+
+
+def manifest_declarations(document):
     declarations = [read_declaration(name, fields) for name, fields in document.items()]
+    claimed = {}
+    for declaration in declarations:
+        for package in (declaration, *declaration.addons):
+            for candidate in (package.name, *package.alternatives):
+                if candidate in claimed:
+                    raise ValueError(f"{package.name}: {candidate} is already declared by {claimed[candidate]}")
+                claimed[candidate] = package.name
+    return declarations, claimed
+
+
+def load_manifest(path, installed):
+    document = parse_manifest(path, path.read_text(encoding="utf-8"))
+    declarations, _ = manifest_declarations(document.unwrap())
     conditions = machine_conditions({
         entry.when for declaration in declarations
         for entry in (declaration, *declaration.addons) if entry.when
@@ -159,13 +180,95 @@ def load_manifest(path, installed):
             for addon in declaration.addons
         )
 
-    claimed = {}
-    for package in packages:
-        for candidate in (package.name, *package.alternatives):
-            if candidate in claimed:
-                raise ValueError(f"{package.name}: {candidate} is already declared by {claimed[candidate]}")
-            claimed[candidate] = package.name
-    return packages
+    return declarations, packages
+
+
+def insert_package(document, name, note=None):
+    import tomlkit
+    from tomlkit.items import Comment
+
+    if note is None:
+        document.append(name, tomlkit.inline_table())
+    else:
+        document.append(tomlkit.key([name, "note"]), note)
+    body = document.body
+    added = next(index for index, (key, _) in enumerate(body) if key is not None and key.key == name)
+    for index, (key, _) in enumerate(body[:added]):
+        if key is not None and key.key > name:
+            while index and isinstance(body[index - 1][1], Comment):
+                index -= 1
+            # Serialize immediately after moving the entry, preserving the original TOML trivia.
+            body.insert(index, body.pop(added))
+            break
+    return document.as_string()
+
+
+def remove_package(document, expected, name, claimed):
+    if name in expected:
+        del document[name]
+        del expected[name]
+        return document.as_string()
+
+    owner = next((owner for owner, fields in expected.items() if name in fields.get("addons", {})), None)
+    if owner is None:
+        if name in claimed:
+            raise ValueError(f"{name} is an alternative for {claimed[name]}; edit that package's accept field")
+        raise ValueError(f"{name} is not declared")
+
+    fields = document[owner]
+    del fields["addons"][name]
+    del expected[owner]["addons"][name]
+    if not expected[owner]["addons"]:
+        del fields["addons"]
+        del expected[owner]["addons"]
+        if not expected[owner]:
+            del document[owner]
+            return insert_package(document, owner)
+    return document.as_string()
+
+
+def write_manifest(path, before, after):
+    temporary = None
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+        with NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as output:
+            temporary = Path(output.name)
+            output.write(after.encode("utf-8"))
+            output.flush()
+            os.fchmod(output.fileno(), mode)
+            os.fsync(output.fileno())
+        if path.read_bytes() != before.encode("utf-8"):
+            raise ValueError(f"{path} changed while editing; retry the command")
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def edit_manifest(path, command, name, note=None):
+    name = package_name(name, "command line")
+    path = path.resolve(strict=True)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        before = path.read_bytes().decode("utf-8")
+        document = parse_manifest(path, before)
+        expected = document.unwrap()
+        _, claimed = manifest_declarations(expected)
+        if command == "add":
+            if name in claimed:
+                raise ValueError(f"{name} is already declared by {claimed[name]}")
+            expected[name] = {"note": note} if note is not None else {}
+            after = insert_package(document, name, note)
+        else:
+            after = remove_package(document, expected, name, claimed)
+        if parse_manifest(path, after).unwrap() != expected:
+            raise ValueError(f"{path}: failed to preserve declarations while editing")
+        write_manifest(path, before, after)
+    finally:
+        os.close(directory)
+    print("\n".join(unified_diff(before.splitlines(), after.splitlines(),
+                                 fromfile=str(path), tofile=str(path), lineterm="")))
 
 
 def display_width(value):
@@ -194,6 +297,73 @@ def reason(name, explicit):
     return "explicit" if name in explicit else "dependency"
 
 
+def package_status(package, installed_name):
+    if not package.active:
+        return f"inactive ({package.inactive_reason})"
+    return "installed" if installed_name else "missing"
+
+
+def sync_repositories():
+    try:
+        entries = query("pacman", "-Sl", allow_empty=True)
+    except subprocess.CalledProcessError:
+        return None
+    if not entries:
+        return None
+
+    repositories = {}
+    for entry in entries:
+        repository, name, _ = entry.split(maxsplit=2)
+        repositories.setdefault(name, repository)
+    return repositories
+
+
+def package_repository(name, installed, repositories):
+    if repositories is None:
+        return "unknown"
+    return repositories.get(name, "foreign" if name in installed else None)
+
+
+def show_package(name, declarations, packages, installed, explicit):
+    name = package_name(name, "command line")
+    package = next((item for item in packages if name in (item.name, *item.alternatives)), None)
+    if package is None and name not in installed:
+        raise ValueError(f"{name} is neither declared nor installed")
+
+    declared_name = package.name if package else name
+    installed_name = name if name in installed else package.installed_name(installed)
+    status = package_status(package, installed_name) if package else "installed"
+    rows = [("Status", status)]
+    if installed_name:
+        if installed_name != declared_name:
+            rows.append(("Installed package", installed_name))
+        rows.extend((("Version", installed[installed_name]), ("Installed as", reason(installed_name, explicit))))
+
+    repository = package_repository(installed_name or declared_name, installed, sync_repositories())
+    rows.append(("Repository", repository or "(not in sync databases)"))
+
+    if package is None:
+        rows.append(("Manifest", "unlisted"))
+    else:
+        declaration, root = next(
+            (entry, root) for root in declarations
+            for entry in (root, *root.addons) if entry.name == declared_name
+        )
+        if declaration is not root:
+            rows.append(("Addon of", root.name))
+        if declaration.when:
+            rows.append(("When", declaration.when))
+        if declaration.if_installed:
+            rows.append(("Requires installed", declaration.if_installed))
+        if declaration.alternatives:
+            rows.append(("Accepts", ", ".join(declaration.alternatives)))
+        if declaration.addons:
+            rows.append(("Addons", ", ".join(addon.name for addon in declaration.addons)))
+        rows.extend(("Note" if index == 0 else "", line)
+                    for index, line in enumerate(declaration.note.splitlines()))
+    show_table(("Package", declared_name), rows)
+
+
 def extra_packages(packages, installed, explicit, show_all=False, include_inactive=False):
     active_names = {
         name for package in packages if package.active
@@ -208,8 +378,7 @@ def extra_packages(packages, installed, explicit, show_all=False, include_inacti
     if not include_inactive:
         names -= inactive.keys()
     return [
-        (name, installed[name], reason(name, explicit),
-         f"inactive ({inactive[name]})" if name in inactive else "unlisted")
+        (name, f"inactive ({inactive[name]})" if name in inactive else "unlisted")
         for name in sorted(names)
     ]
 
@@ -254,19 +423,27 @@ def apply(packages, installed, noconfirm):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="View and install packages declared in the chezmoi Arch manifest.",
+        description="Manage the chezmoi Arch package manifest and install declared packages.",
         epilog="Without a command, show status. All views are read-only. Apply installs missing "
                "packages, and leaves removals and system upgrades to pacman/paru.",
     )
-    parser.add_argument("--manifest", type=Path, default=MANIFEST, help="read a different TOML manifest")
+    parser.add_argument("--manifest", type=Path, default=MANIFEST, help="use a different TOML manifest")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     commands.add_parser("status", help="show totals and missing packages")
     listing = commands.add_parser("list", help="show declared packages and their installed versions")
+    listing.add_argument("keyword", nargs="?", help="filter package names and notes")
     listing.add_argument("--all", action="store_true", help="include inactive declarations")
+    details = commands.add_parser("show", help="show details about one package")
+    details.add_argument("name", metavar="PACKAGE")
     extras = commands.add_parser("extras", help="list installed packages absent from the manifest")
     extras.add_argument("--all", action="store_true", help="include installed dependencies")
     extras.add_argument("--inactive", action="store_true", help="include declarations inactive on this machine")
     extras.add_argument("--names", action="store_true", help="print only package names")
+    additions = commands.add_parser("add", help="add a package to the manifest")
+    additions.add_argument("name", metavar="PACKAGE")
+    additions.add_argument("--note", help="describe why the package is included")
+    removals = commands.add_parser("remove", help="remove a package declaration from the manifest")
+    removals.add_argument("name", metavar="PACKAGE")
     commands.add_parser("plan", help="preview install targets without making changes")
     sync = commands.add_parser("apply", help="install missing packages")
     sync.add_argument("--noconfirm", action="store_true", help="pass --noconfirm to the package manager")
@@ -274,8 +451,12 @@ def main():
     command = args.command or "status"
 
     try:
+        if command in ("add", "remove"):
+            edit_manifest(args.manifest, command, args.name, getattr(args, "note", None))
+            return 0
+
         installed = installed_versions()
-        packages = load_manifest(args.manifest, installed)
+        declarations, packages = load_manifest(args.manifest, installed)
         missing = missing_packages(packages, installed)
         if command == "apply":
             apply(packages, installed, args.noconfirm)
@@ -288,7 +469,10 @@ def main():
                 print("All active declarations are installed.")
         else:
             explicit = installed.keys() & set(query("pacman", "-Qqe", allow_empty=True))
-            show_inventory(command, args, packages, installed, explicit, missing)
+            if command == "show":
+                show_package(args.name, declarations, packages, installed, explicit)
+            else:
+                show_inventory(command, args, packages, installed, explicit, missing)
     except subprocess.CalledProcessError as error:
         print(f"pkgs: {error.cmd[0]} failed with exit status {error.returncode}", file=sys.stderr)
         return error.returncode if error.returncode > 0 else 1
@@ -304,41 +488,60 @@ def show_inventory(command, args, packages, installed, explicit, missing):
     if command == "extras":
         rows = extra_packages(packages, installed, explicit, args.all, args.inactive)
         if args.names:
-            for row in rows:
-                print(row[0])
+            for name, _ in rows:
+                print(name)
         elif rows:
+            repositories = sync_repositories()
+            headers = ("Installed package", "Version")
             if args.all:
-                show_table(("Installed package", "Version", "Installed as", "Manifest"), rows)
-            else:
-                show_table(("Installed package", "Version", "Manifest"),
-                           [(name, version, manifest) for name, version, _, manifest in rows])
+                headers += ("Installed as",)
+            table = []
+            for name, manifest in rows:
+                row = (name, installed[name])
+                if args.all:
+                    row += (reason(name, explicit),)
+                table.append((*row, package_repository(name, installed, repositories), manifest))
+            show_table((*headers, "Repository", "Manifest"), table)
         else:
             print("No unlisted installed packages for this view.")
     elif command == "list":
-        headers = ("Package", "Status", "Version", "Installed as", "Note")
+        headers = ("Package", "Status", "Version", "Installed as", "Repository", "Note")
+        repositories = sync_repositories()
+        keyword = args.keyword.casefold() if args.keyword else ""
         rows = []
         for package in sorted(packages, key=lambda item: item.name):
             if not package.active and not args.all:
                 continue
+            if keyword and not any(keyword in text.casefold()
+                                   for text in (package.name, *package.alternatives, package.note)):
+                continue
             name = package.installed_name(installed)
-            if package.active:
-                status = "installed" if name else "missing"
-            else:
-                status = f"inactive ({package.inactive_reason})"
+            status = package_status(package, name)
             display_name = f"{package.name} → {name}" if name and name != package.name else package.name
+            repository = package_repository(name or package.name, installed, repositories)
             rows.append((display_name, status, installed.get(name, "-"),
-                         reason(name, explicit) if name else "-", " ".join(package.note.splitlines())))
-        show_table(headers, rows, optional_last_column=True)
+                         reason(name, explicit) if name else "-", repository or "-",
+                         " ".join(package.note.splitlines())))
+        if rows or not keyword:
+            show_table(headers, rows, optional_last_column=True)
+        else:
+            print(f"No declarations match {args.keyword!r}.")
     else:
         active = sum(package.active for package in packages)
         extras = extra_packages(packages, installed, explicit)
+        repositories = sync_repositories()
         print(f"Manifest  {active - len(missing)} installed / {active} active  ·  "
               f"{len(missing)} missing  ·  {len(packages) - active} inactive")
-        print(f"System    {len(installed)} installed  ·  {len(extras)} unlisted explicit")
+        system = f"System    {len(installed)} installed  ·  {len(extras)} unlisted explicit"
+        if repositories is not None:
+            foreign = sum(name not in repositories for name in installed)
+            system += f"  ·  {foreign} foreign"
+        print(system)
         if missing:
             print()
-            show_table(("Missing package", "Install as"), [
-                (package.name, "dependency" if package.as_dependency else "explicit")
+            show_table(("Missing package", "Install as", "Repository"), [
+                (package.name, "dependency" if package.as_dependency else "explicit",
+                 package_repository(package.name, installed, repositories) or "-")
                 for package in missing
             ])
 

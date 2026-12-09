@@ -466,7 +466,7 @@ def main():
     parser.add_argument("--manifest", type=Path, default=MANIFEST, help="use a different TOML manifest")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     commands.add_parser("status", help="show totals and missing packages")
-    listing = commands.add_parser("list", help="show declared packages and their installed versions")
+    listing = commands.add_parser("list", help="show declared packages, their addons, and installed versions")
     listing.add_argument("keyword", nargs="?", help="filter package names and notes")
     details = commands.add_parser("show", help="show details about one package")
     details.add_argument("name", metavar="PACKAGE")
@@ -505,6 +505,8 @@ def main():
             explicit = installed.keys() & set(query("pacman", "-Qqe", allow_empty=True))
             if command == "show":
                 show_package(args.name, declarations, packages, installed, explicit)
+            elif command == "list":
+                list_packages(args.keyword, declarations, packages, installed, explicit)
             else:
                 show_inventory(command, args, packages, installed, explicit, missing)
     except subprocess.CalledProcessError as error:
@@ -516,6 +518,41 @@ def main():
     except KeyboardInterrupt:
         return 130
     return 0
+
+
+def list_packages(keyword, declarations, packages, installed, explicit):
+    search = keyword.casefold() if keyword else ""
+    matches = {
+        package.name: package for package in packages
+        if not search or any(search in text.casefold()
+                             for text in (package.name, *package.alternatives, package.note))
+    }
+    if search and not matches:
+        print(f"No declarations match {keyword!r}.")
+        return
+
+    headers = ("Package", "Status", "Version", "Installed as", "Repository", "Note")
+    repositories = sync_repositories()
+    rows = []
+    for root in sorted(declarations, key=lambda entry: entry.name):
+        addons = sorted(root.addons, key=lambda entry: entry.name)
+        group = [matches[entry.name] for entry in (root, *addons) if entry.name in matches]
+        for index, package in enumerate(group):
+            name = package.installed_name(installed)
+            status = package_status(package, name)
+            display_name = display_package_name(package.name, name)
+            if package.name != root.name:
+                if root.name in matches:
+                    branch = "└─" if index == len(group) - 1 else "├─"
+                    display_name = f"  {branch} {display_name}"
+                else:
+                    display_name = f"{display_name} (addon of {root.name})"
+            repository = package_repository(name or package.name, installed, repositories)
+            rows.append((display_name, status, installed.get(name, "-"),
+                         reason(name, explicit) if name else "-", repository or "-",
+                         " ".join(package.note.splitlines())))
+    has_notes = any(row[-1] for row in rows)
+    show_table(headers if has_notes else headers[:-1], rows, optional_last_column=has_notes)
 
 
 def show_inventory(command, args, packages, installed, explicit, missing):
@@ -538,27 +575,6 @@ def show_inventory(command, args, packages, installed, explicit, missing):
             show_table((*headers, "Repository"), table)
         else:
             print("No unlisted installed packages for this view.")
-    elif command == "list":
-        headers = ("Package", "Status", "Version", "Installed as", "Repository", "Note")
-        repositories = sync_repositories()
-        keyword = args.keyword.casefold() if args.keyword else ""
-        rows = []
-        for package in sorted(packages, key=lambda item: item.name):
-            if keyword and not any(keyword in text.casefold()
-                                   for text in (package.name, *package.alternatives, package.note)):
-                continue
-            name = package.installed_name(installed)
-            status = package_status(package, name)
-            display_name = display_package_name(package.name, name)
-            repository = package_repository(name or package.name, installed, repositories)
-            rows.append((display_name, status, installed.get(name, "-"),
-                         reason(name, explicit) if name else "-", repository or "-",
-                         " ".join(package.note.splitlines())))
-        if rows or not keyword:
-            has_notes = any(row[-1] for row in rows)
-            show_table(headers if has_notes else headers[:-1], rows, optional_last_column=has_notes)
-        else:
-            print(f"No declarations match {args.keyword!r}.")
     else:
         active = sum(package.active for package in packages)
         extras = extra_packages(packages, installed, explicit)

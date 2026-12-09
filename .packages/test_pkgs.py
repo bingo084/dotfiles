@@ -115,6 +115,7 @@ class PkgsTest(unittest.TestCase):
         self.assertNotIn("Installed package", listing.splitlines()[0])
         self.assertIn("Note", listing.splitlines()[0])
         self.assertIn("Use this for the desktop", listing)
+        self.assertRegex(listing, r"desktop-tool[^\n]*\n  ├─ desktop-addon[^\n]*\n  └─ linux-headers")
         self.assertRegex(listing, r"niri → niri-git\s+installed\s+1.0-1\s+explicit\s+foreign")
         self.assertRegex(listing, r"linux-headers\s+inactive\s+1.0-1")
         self.assertNotIn("requires installed package linux", listing)
@@ -137,7 +138,7 @@ class PkgsTest(unittest.TestCase):
         self.assertIn("niri → niri-git", alternative)
         self.assertNotIn("Note", alternative.splitlines()[0])
         self.assertIn("No declarations match", self.cli("list", "unknown"))
-        self.assertRegex(self.cli("list", "linux"), r"linux-headers\s+inactive")
+        self.assertRegex(self.cli("list", "linux"), r"linux-headers \(addon of desktop-tool\)\s+inactive")
 
     def test_inventory_remains_available_without_sync_databases(self):
         self.env["PKGS_TEST_NO_SYNC_DATABASES"] = "1"

@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "x-tombi-toml-version": "v1.1.0",
+  "x-tombi-table-keys-order": "ascending",
+  "additionalProperties": {
+    "type": "object",
+    "properties": {
+      "addons": {
+        "type": "object",
+        "x-tombi-table-keys-order": "ascending",
+        "additionalProperties": true
+      }
+    },
+    "additionalProperties": true
+  }
+}

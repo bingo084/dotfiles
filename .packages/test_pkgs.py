@@ -103,18 +103,21 @@ class PkgsTest(unittest.TestCase):
         self.assertEqual(self.cli("extras", "--names").splitlines(), ["unlisted-tool"])
         extras = self.cli("extras")
         self.assertNotIn("Installed as", extras.splitlines()[0])
-        self.assertRegex(extras, r"unlisted-tool\s+1.0-1\s+extra\s+unlisted")
+        self.assertNotIn("Manifest", extras.splitlines()[0])
+        self.assertRegex(extras, r"unlisted-tool\s+1.0-1\s+extra\n")
         all_extras = self.cli("extras", "--all")
         self.assertIn("Installed as", all_extras.splitlines()[0])
-        self.assertRegex(all_extras, r"unlisted-library\s+1.0-1\s+dependency\s+foreign\s+unlisted")
+        self.assertNotIn("Manifest", all_extras.splitlines()[0])
+        self.assertRegex(all_extras, r"unlisted-library\s+1.0-1\s+dependency\s+foreign\n")
         self.assertEqual(self.cli("extras", "--all", "--names").splitlines(),
                          ["unlisted-library", "unlisted-tool"])
-        self.assertIn("inactive (requires installed package linux)", self.cli("extras", "--inactive"))
         listing = self.cli("list")
         self.assertNotIn("Installed package", listing.splitlines()[0])
         self.assertIn("Note", listing.splitlines()[0])
         self.assertIn("Use this for the desktop", listing)
         self.assertRegex(listing, r"niri → niri-git\s+installed\s+1.0-1\s+explicit\s+foreign")
+        self.assertRegex(listing, r"linux-headers\s+inactive\s+1.0-1")
+        self.assertNotIn("requires installed package linux", listing)
         self.assertIn("2 foreign", self.cli("status"))
         self.assertNotIn("linux-headers", self.cli("plan"))
         self.env["COLUMNS"] = "55"
@@ -129,9 +132,12 @@ class PkgsTest(unittest.TestCase):
         self.assertIn("desktop-tool", listing)
         self.assertNotIn("desktop-addon", listing)
         self.assertNotIn("Note", listing.splitlines()[0])
-        self.assertIn("niri → niri-git", self.cli("list", "niri-git"))
+        self.env["COLUMNS"] = "120"
+        alternative = self.cli("list", "niri-git")
+        self.assertIn("niri → niri-git", alternative)
+        self.assertNotIn("Note", alternative.splitlines()[0])
         self.assertIn("No declarations match", self.cli("list", "unknown"))
-        self.assertIn("linux-headers", self.cli("list", "--all", "linux"))
+        self.assertRegex(self.cli("list", "linux"), r"linux-headers\s+inactive")
 
     def test_inventory_remains_available_without_sync_databases(self):
         self.env["PKGS_TEST_NO_SYNC_DATABASES"] = "1"
@@ -147,11 +153,13 @@ class PkgsTest(unittest.TestCase):
         addon = self.cli("show", "linux-headers")
         self.assertRegex(addon, r"Addon of\s+desktop-tool")
         self.assertRegex(addon, r"Requires installed\s+linux")
-        self.assertRegex(addon, r"Status\s+inactive")
+        self.assertRegex(addon, r"Status\s+inactive \(requires installed package linux\)")
         alternative = self.cli("show", "niri-git")
-        self.assertRegex(alternative, r"Package\s+niri\n")
-        self.assertRegex(alternative, r"Installed package\s+niri-git")
+        self.assertRegex(alternative, r"Package\s+niri → niri-git\n")
+        self.assertNotIn("Accepts", alternative)
         self.assertRegex(alternative, r"Repository\s+foreign")
+        self.manifest.write_text(MANIFEST.replace('["niri-git"]', '["niri-git", "niri-alt"]'))
+        self.assertRegex(self.cli("show", "niri"), r"Accepts\s+niri-git, niri-alt")
         self.assertRegex(self.cli("show", "unlisted-tool"), r"Manifest\s+unlisted")
         self.assertFalse(self.log.exists())
 
@@ -174,7 +182,7 @@ class PkgsTest(unittest.TestCase):
         self.assertIn("-desktop-tool = {", self.cli("remove", "desktop-tool"))
         self.assertEqual(self.manifest.read_text().strip(), 'niri.accept = ["niri-git"]')
         self.assertIn("All active declarations are installed", self.cli("plan"))
-        self.assertNotIn("desktop-addon", self.cli("list", "--all"))
+        self.assertNotIn("desktop-addon", self.cli("list"))
         self.assertFalse(self.log.exists())
 
     def test_add_inserts_by_name_and_preserves_comments_and_existing_packages(self):

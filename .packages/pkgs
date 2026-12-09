@@ -297,10 +297,14 @@ def reason(name, explicit):
     return "explicit" if name in explicit else "dependency"
 
 
-def package_status(package, installed_name):
+def package_status(package, installed_name, *, explain_inactive=False):
     if not package.active:
-        return f"inactive ({package.inactive_reason})"
+        return f"inactive ({package.inactive_reason})" if explain_inactive else "inactive"
     return "installed" if installed_name else "missing"
+
+
+def display_package_name(name, installed_name):
+    return f"{name} → {installed_name}" if installed_name and installed_name != name else name
 
 
 def sync_repositories():
@@ -332,11 +336,9 @@ def show_package(name, declarations, packages, installed, explicit):
 
     declared_name = package.name if package else name
     installed_name = name if name in installed else package.installed_name(installed)
-    status = package_status(package, installed_name) if package else "installed"
+    status = package_status(package, installed_name, explain_inactive=True) if package else "installed"
     rows = [("Status", status)]
     if installed_name:
-        if installed_name != declared_name:
-            rows.append(("Installed package", installed_name))
         rows.extend((("Version", installed[installed_name]), ("Installed as", reason(installed_name, explicit))))
 
     repository = package_repository(installed_name or declared_name, installed, sync_repositories())
@@ -355,32 +357,22 @@ def show_package(name, declarations, packages, installed, explicit):
             rows.append(("When", declaration.when))
         if declaration.if_installed:
             rows.append(("Requires installed", declaration.if_installed))
-        if declaration.alternatives:
+        if declaration.alternatives and declaration.alternatives != (installed_name,):
             rows.append(("Accepts", ", ".join(declaration.alternatives)))
         if declaration.addons:
             rows.append(("Addons", ", ".join(addon.name for addon in declaration.addons)))
         rows.extend(("Note" if index == 0 else "", line)
                     for index, line in enumerate(declaration.note.splitlines()))
-    show_table(("Package", declared_name), rows)
+    show_table(("Package", display_package_name(declared_name, installed_name)), rows)
 
 
-def extra_packages(packages, installed, explicit, show_all=False, include_inactive=False):
-    active_names = {
-        name for package in packages if package.active
-        for name in (package.name, *package.alternatives)
-    }
-    inactive = {
-        name: package.inactive_reason for package in packages if not package.active
+def extra_packages(packages, installed, explicit, show_all=False):
+    declared = {
+        name for package in packages
         for name in (package.name, *package.alternatives)
     }
     names = installed.keys() if show_all else explicit
-    names = names - active_names
-    if not include_inactive:
-        names -= inactive.keys()
-    return [
-        (name, f"inactive ({inactive[name]})" if name in inactive else "unlisted")
-        for name in sorted(names)
-    ]
+    return sorted(names - declared)
 
 
 def install_command(targets, as_dependency, noconfirm):
@@ -432,12 +424,10 @@ def main():
     commands.add_parser("status", help="show totals and missing packages")
     listing = commands.add_parser("list", help="show declared packages and their installed versions")
     listing.add_argument("keyword", nargs="?", help="filter package names and notes")
-    listing.add_argument("--all", action="store_true", help="include inactive declarations")
     details = commands.add_parser("show", help="show details about one package")
     details.add_argument("name", metavar="PACKAGE")
     extras = commands.add_parser("extras", help="list installed packages absent from the manifest")
-    extras.add_argument("--all", action="store_true", help="include installed dependencies")
-    extras.add_argument("--inactive", action="store_true", help="include declarations inactive on this machine")
+    extras.add_argument("--all", action="store_true", help="also include unlisted packages installed as dependencies")
     extras.add_argument("--names", action="store_true", help="print only package names")
     additions = commands.add_parser("add", help="add a package to the manifest")
     additions.add_argument("name", metavar="PACKAGE")
@@ -486,22 +476,22 @@ def main():
 
 def show_inventory(command, args, packages, installed, explicit, missing):
     if command == "extras":
-        rows = extra_packages(packages, installed, explicit, args.all, args.inactive)
+        names = extra_packages(packages, installed, explicit, args.all)
         if args.names:
-            for name, _ in rows:
+            for name in names:
                 print(name)
-        elif rows:
+        elif names:
             repositories = sync_repositories()
             headers = ("Installed package", "Version")
             if args.all:
                 headers += ("Installed as",)
             table = []
-            for name, manifest in rows:
+            for name in names:
                 row = (name, installed[name])
                 if args.all:
                     row += (reason(name, explicit),)
-                table.append((*row, package_repository(name, installed, repositories), manifest))
-            show_table((*headers, "Repository", "Manifest"), table)
+                table.append((*row, package_repository(name, installed, repositories)))
+            show_table((*headers, "Repository"), table)
         else:
             print("No unlisted installed packages for this view.")
     elif command == "list":
@@ -510,20 +500,19 @@ def show_inventory(command, args, packages, installed, explicit, missing):
         keyword = args.keyword.casefold() if args.keyword else ""
         rows = []
         for package in sorted(packages, key=lambda item: item.name):
-            if not package.active and not args.all:
-                continue
             if keyword and not any(keyword in text.casefold()
                                    for text in (package.name, *package.alternatives, package.note)):
                 continue
             name = package.installed_name(installed)
             status = package_status(package, name)
-            display_name = f"{package.name} → {name}" if name and name != package.name else package.name
+            display_name = display_package_name(package.name, name)
             repository = package_repository(name or package.name, installed, repositories)
             rows.append((display_name, status, installed.get(name, "-"),
                          reason(name, explicit) if name else "-", repository or "-",
                          " ".join(package.note.splitlines())))
         if rows or not keyword:
-            show_table(headers, rows, optional_last_column=True)
+            has_notes = any(row[-1] for row in rows)
+            show_table(headers if has_notes else headers[:-1], rows, optional_last_column=has_notes)
         else:
             print(f"No declarations match {args.keyword!r}.")
     else:

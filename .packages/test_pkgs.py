@@ -57,7 +57,7 @@ elif tool == "paru" and args[:2] == ["-S", "--needed"]:
         print(" ".join(targets), file=log)
     if os.environ.get("PKGS_TEST_FAIL") in targets:
         sys.exit(42)
-    installed.update({name: "--asdeps" in args for name in targets})
+    installed.update({name: "--asdeps" in args for name in targets if name != os.environ.get("PKGS_TEST_SKIP")})
     state.write_text(json.dumps(installed))
 else:
     sys.exit(f"Unexpected package manager command: {tool} {args}")
@@ -178,6 +178,33 @@ class PkgsTest(unittest.TestCase):
             "paru -S --needed --asdeps -- desktop-addon",
         ])
         self.assertFalse(self.log.exists())
+
+    def test_apply_rechecks_conditions_after_each_installation_batch(self):
+        self.manifest.write_text('''
+foundation.addons.helper.if_installed = "middle"
+middle.if_installed = "foundation"
+final.if_installed = "helper"
+blocked.if_installed = "absent"
+''')
+
+        self.cli("apply")
+
+        self.assertEqual(self.log.read_text().splitlines(), ["foundation", "middle", "helper", "final"])
+        installed = json.loads(self.installed.read_text())
+        self.assertTrue(installed["helper"])
+        self.assertFalse(installed["final"])
+        self.assertNotIn("blocked", installed)
+        self.assertIn("All active declarations are installed", self.cli("plan"))
+
+    def test_apply_stops_if_an_installation_leaves_a_target_missing(self):
+        self.manifest.write_text("missing-tool = {}\n")
+        self.env["PKGS_TEST_SKIP"] = "missing-tool"
+
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            self.cli("apply")
+
+        self.assertIn("still missing after installation: missing-tool", failure.exception.stderr)
+        self.assertEqual(self.log.read_text().splitlines(), ["missing-tool"])
 
     def test_removing_a_package_declaration_also_removes_its_addons(self):
         self.assertIn("-desktop-tool = {", self.cli("remove", "desktop-tool"))

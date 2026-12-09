@@ -167,14 +167,17 @@ def manifest_declarations(document):
     return declarations, claimed
 
 
-def load_manifest(path, installed):
+def load_manifest(path):
     document = parse_manifest(path, path.read_text(encoding="utf-8"))
     declarations, _ = manifest_declarations(document.unwrap())
     conditions = machine_conditions({
         entry.when for declaration in declarations
         for entry in (declaration, *declaration.addons) if entry.when
     })
+    return declarations, conditions
 
+
+def resolve_packages(declarations, installed, conditions):
     packages = []
     for declaration in declarations:
         package = resolve_package(declaration, installed, conditions)
@@ -185,7 +188,7 @@ def load_manifest(path, installed):
             for addon in declaration.addons
         )
 
-    return declarations, packages
+    return packages
 
 
 def insert_package(document, name, note=None):
@@ -432,8 +435,8 @@ def targets_for(packages, as_dependency):
     return [package.name for package in packages if package.as_dependency == as_dependency]
 
 
-def apply(packages, installed, noconfirm):
-    missing = missing_packages(packages, installed)
+def apply(declarations, installed, conditions, noconfirm):
+    missing = missing_packages(resolve_packages(declarations, installed, conditions), installed)
     if not missing:
         return
     if not shutil.which("paru"):
@@ -445,16 +448,20 @@ def apply(packages, installed, noconfirm):
             command.append("--noconfirm")
         subprocess.run([*command, "paru"], check=True)
         installed = installed_versions()
+        missing = missing_packages(resolve_packages(declarations, installed, conditions), installed)
 
-    for as_dependency in (False, True):
-        targets = targets_for(missing_packages(packages, installed), as_dependency)
-        if targets:
-            print(f"Installing {len(targets)} package(s)…", flush=True)
-            subprocess.run(install_command(targets, as_dependency, noconfirm), check=True)
-            installed = installed_versions()
-    missing = missing_packages(packages, installed)
-    if missing:
-        raise ValueError("still missing after installation: " + ", ".join(pkg.name for pkg in missing))
+    attempted = set()
+    while missing:
+        as_dependency = all(package.as_dependency for package in missing)
+        targets = targets_for(missing, as_dependency)
+        still_missing = attempted.intersection(targets)
+        if still_missing:
+            raise ValueError("still missing after installation: " + ", ".join(sorted(still_missing)))
+        print(f"Installing {len(targets)} package(s)…", flush=True)
+        subprocess.run(install_command(targets, as_dependency, noconfirm), check=True)
+        attempted.update(targets)
+        installed = installed_versions()
+        missing = missing_packages(resolve_packages(declarations, installed, conditions), installed)
 
 
 def main():
@@ -490,11 +497,14 @@ def main():
             return 0
 
         installed = installed_versions()
-        declarations, packages = load_manifest(args.manifest, installed)
-        missing = missing_packages(packages, installed)
+        declarations, conditions = load_manifest(args.manifest)
         if command == "apply":
-            apply(packages, installed, args.noconfirm)
-        elif command == "plan":
+            apply(declarations, installed, conditions, args.noconfirm)
+            return 0
+
+        packages = resolve_packages(declarations, installed, conditions)
+        missing = missing_packages(packages, installed)
+        if command == "plan":
             for as_dependency in (False, True):
                 targets = targets_for(missing, as_dependency)
                 if targets:

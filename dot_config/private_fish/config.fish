@@ -80,7 +80,7 @@ abbr -a chls 'chezmoi managed'
 abbr -a chm 'chezmoi merge'
 abbr -a chma 'chezmoi merge-all'
 abbr -a chp 'chezmoi apply'
-abbr -a chpkg "nvim $chezmoi_path/.chezmoidata/packages.toml"
+abbr -a chpkg "nvim $chezmoi_path/.packages/packages.toml"
 abbr -a chra 'chezmoi re-add'
 abbr -a chrm 'chezmoi destroy'
 abbr -a chs 'chezmoi status'

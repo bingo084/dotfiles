@@ -1,0 +1,10 @@
+{{- if and (eq .chezmoi.os "linux") (eq .chezmoi.osRelease.id "arch") -}}
+#!/bin/sh
+set -eu
+
+if ! pacman -Q python python-tomlkit >/dev/null 2>&1; then
+    sudo pacman -S --needed --noconfirm python python-tomlkit
+fi
+
+exec "$CHEZMOI_SOURCE_DIR/.packages/pkgs" apply --noconfirm
+{{- end -}}

@@ -28,3 +28,7 @@ Library/
 
 key.txt.age
 key.txt
+
+{{ if not (and (eq .chezmoi.os "linux") (eq .chezmoi.osRelease.id "arch")) -}}
+.local/bin/pkgs
+{{ end -}}

@@ -1,0 +1,347 @@
+#!/usr/bin/python3
+
+import argparse
+from dataclasses import dataclass
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import unicodedata
+
+
+MANIFEST = Path(__file__).resolve().with_name("packages.toml")
+CONDITIONS = {"btrfs", "intel-cpu", "intel-gpu", "nvidia-gpu"}
+
+
+@dataclass(frozen=True)
+class Declaration:
+    name: str
+    when: str | None
+    if_installed: str | None
+    alternatives: tuple[str, ...]
+    note: str
+    addons: tuple["Declaration", ...]
+
+
+@dataclass(frozen=True)
+class Package:
+    name: str
+    as_dependency: bool
+    inactive_reason: str | None
+    alternatives: tuple[str, ...]
+    note: str
+
+    @property
+    def active(self):
+        return self.inactive_reason is None
+
+    def installed_name(self, installed):
+        return next(
+            (name for name in (self.name, *self.alternatives) if name in installed),
+            None,
+        )
+
+
+def query(*args, allow_empty=False):
+    result = subprocess.run(args, text=True, capture_output=True)
+    if allow_empty and result.returncode == 1 and not (result.stdout or result.stderr):
+        return []
+    if result.stderr:
+        print(result.stderr, file=sys.stderr, end="")
+    result.check_returncode()
+    return result.stdout.splitlines()
+
+
+def installed_versions():
+    return dict(line.split(maxsplit=1) for line in query("pacman", "-Q", allow_empty=True))
+
+
+def machine_conditions(conditions):
+    active = set()
+    if "btrfs" in conditions and query("findmnt", "-n", "-o", "FSTYPE", "-T", "/") == ["btrfs"]:
+        active.add("btrfs")
+    if "intel-cpu" in conditions:
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            field, _, value = line.partition(":")
+            if field.strip() == "vendor_id" and value.strip() == "GenuineIntel":
+                active.add("intel-cpu")
+                break
+    if conditions & {"intel-gpu", "nvidia-gpu"}:
+        for device in Path("/sys/bus/pci/devices").glob("*"):
+            try:
+                if int((device / "class").read_text(), 16) >> 16 != 0x03:
+                    continue
+                vendor = (device / "vendor").read_text().strip()
+            except FileNotFoundError:
+                continue  # The device may have been unplugged.
+            if vendor == "0x8086":
+                active.add("intel-gpu")
+            elif vendor == "0x10de":
+                active.add("nvidia-gpu")
+    return active
+
+
+def package_name(value, context):
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z0-9_@+][a-z0-9_.@+\-]*", value):
+        raise ValueError(f"{context}: invalid package name {value!r}")
+    return value
+
+
+def read_declaration(name, fields, parent=None):
+    name = package_name(name, f"{parent}.addons" if parent else "manifest")
+    context = f"{parent}.addons.{name}" if parent else name
+    if not isinstance(fields, dict):
+        raise ValueError(f"{context}: expected a table")
+    allowed = {"when", "if_installed", "note", "accept"}
+    if parent is None:
+        allowed.add("addons")
+    unknown = fields.keys() - allowed
+    if unknown:
+        raise ValueError(f"{context}: unknown fields: {', '.join(sorted(unknown))}")
+
+    when = fields.get("when")
+    if when is not None and (not isinstance(when, str) or when not in CONDITIONS):
+        raise ValueError(f"{context}: unknown machine condition {when!r}")
+    prerequisite = None
+    if "if_installed" in fields:
+        prerequisite = package_name(fields["if_installed"], f"{context}.if_installed")
+    note = fields.get("note", "")
+    if not isinstance(note, str):
+        raise ValueError(f"{context}.note: expected a string")
+
+    accept = fields.get("accept", [])
+    if not isinstance(accept, list):
+        raise ValueError(f"{context}.accept: expected an array of package names")
+    alternatives = tuple(package_name(value, f"{context}.accept") for value in accept)
+    addon_fields = fields.get("addons", {})
+    if not isinstance(addon_fields, dict):
+        raise ValueError(f"{context}.addons: expected a table of packages")
+    addons = tuple(read_declaration(addon, options, name) for addon, options in addon_fields.items())
+    return Declaration(name, when, prerequisite, alternatives, note, addons)
+
+
+def resolve_package(declaration, installed, conditions, *, as_dependency=False, parent_reason=None):
+    inactive_reason = parent_reason
+    if inactive_reason is None:
+        if declaration.when and declaration.when not in conditions:
+            inactive_reason = f"requires {declaration.when}"
+        elif declaration.if_installed and declaration.if_installed not in installed:
+            inactive_reason = f"requires installed package {declaration.if_installed}"
+    return Package(declaration.name, as_dependency, inactive_reason,
+                   declaration.alternatives, declaration.note)
+
+
+def load_manifest(path, installed):
+    try:
+        import tomlkit
+    except ModuleNotFoundError as error:
+        raise ValueError("python-tomlkit is required. Install it with pacman.") from error
+
+    try:
+        document = tomlkit.parse(path.read_text(encoding="utf-8")).unwrap()
+    except tomlkit.exceptions.ParseError as error:
+        raise ValueError(f"{path}: {error}") from error
+    declarations = [read_declaration(name, fields) for name, fields in document.items()]
+    conditions = machine_conditions({
+        entry.when for declaration in declarations
+        for entry in (declaration, *declaration.addons) if entry.when
+    })
+
+    packages = []
+    for declaration in declarations:
+        package = resolve_package(declaration, installed, conditions)
+        packages.append(package)
+        packages.extend(
+            resolve_package(addon, installed, conditions, as_dependency=True,
+                            parent_reason=package.inactive_reason)
+            for addon in declaration.addons
+        )
+
+    claimed = {}
+    for package in packages:
+        for candidate in (package.name, *package.alternatives):
+            if candidate in claimed:
+                raise ValueError(f"{package.name}: {candidate} is already declared by {claimed[candidate]}")
+            claimed[candidate] = package.name
+    return packages
+
+
+def display_width(value):
+    return sum(
+        2 if unicodedata.east_asian_width(character) in ("W", "F") else 1
+        for character in value if unicodedata.category(character) not in ("Mn", "Me", "Cf")
+    )
+
+
+def show_table(headers, rows, *, optional_last_column=False):
+    widths = [max(map(display_width, column)) for column in zip(headers, *rows)]
+    if optional_last_column:
+        columns = shutil.get_terminal_size(fallback=(0, 0)).columns
+        if 0 < columns < sum(widths) + 2 * (len(widths) - 1):
+            widths.pop()
+    for row in (headers, *rows):
+        print("  ".join(value + " " * (width - display_width(value))
+                        for value, width in zip(row, widths)).rstrip())
+
+
+def missing_packages(packages, installed):
+    return [package for package in packages if package.active and not package.installed_name(installed)]
+
+
+def reason(name, explicit):
+    return "explicit" if name in explicit else "dependency"
+
+
+def extra_packages(packages, installed, explicit, show_all=False, include_inactive=False):
+    active_names = {
+        name for package in packages if package.active
+        for name in (package.name, *package.alternatives)
+    }
+    inactive = {
+        name: package.inactive_reason for package in packages if not package.active
+        for name in (package.name, *package.alternatives)
+    }
+    names = installed.keys() if show_all else explicit
+    names = names - active_names
+    if not include_inactive:
+        names -= inactive.keys()
+    return [
+        (name, installed[name], reason(name, explicit),
+         f"inactive ({inactive[name]})" if name in inactive else "unlisted")
+        for name in sorted(names)
+    ]
+
+
+def install_command(targets, as_dependency, noconfirm):
+    command = ["paru", "-S", "--needed"]
+    if as_dependency:
+        command.append("--asdeps")
+    if noconfirm:
+        command.append("--noconfirm")
+    return [*command, "--", *targets]
+
+
+def targets_for(packages, as_dependency):
+    return [package.name for package in packages if package.as_dependency == as_dependency]
+
+
+def apply(packages, installed, noconfirm):
+    missing = missing_packages(packages, installed)
+    if not missing:
+        return
+    if not shutil.which("paru"):
+        lookup = subprocess.run(["pacman", "-Si", "paru"], capture_output=True)
+        if lookup.returncode != 0:
+            raise ValueError("paru is required. Install it or configure a sync repository that provides it.")
+        command = ["sudo", "pacman", "-S", "--needed"]
+        if noconfirm:
+            command.append("--noconfirm")
+        subprocess.run([*command, "paru"], check=True)
+        installed = installed_versions()
+
+    for as_dependency in (False, True):
+        targets = targets_for(missing_packages(packages, installed), as_dependency)
+        if targets:
+            print(f"Installing {len(targets)} package(s)…", flush=True)
+            subprocess.run(install_command(targets, as_dependency, noconfirm), check=True)
+            installed = installed_versions()
+    missing = missing_packages(packages, installed)
+    if missing:
+        raise ValueError("still missing after installation: " + ", ".join(pkg.name for pkg in missing))
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="View and install packages declared in the chezmoi Arch manifest.",
+        epilog="Without a command, show status. All views are read-only. Apply installs missing "
+               "packages, and leaves removals and system upgrades to pacman/paru.",
+    )
+    parser.add_argument("--manifest", type=Path, default=MANIFEST, help="read a different TOML manifest")
+    commands = parser.add_subparsers(dest="command", metavar="COMMAND")
+    commands.add_parser("status", help="show totals and missing packages")
+    listing = commands.add_parser("list", help="show declared packages and their installed versions")
+    listing.add_argument("--all", action="store_true", help="include inactive declarations")
+    extras = commands.add_parser("extras", help="list installed packages absent from the manifest")
+    extras.add_argument("--all", action="store_true", help="include installed dependencies")
+    extras.add_argument("--inactive", action="store_true", help="include declarations inactive on this machine")
+    extras.add_argument("--names", action="store_true", help="print only package names")
+    commands.add_parser("plan", help="preview install targets without making changes")
+    sync = commands.add_parser("apply", help="install missing packages")
+    sync.add_argument("--noconfirm", action="store_true", help="pass --noconfirm to the package manager")
+    args = parser.parse_args()
+    command = args.command or "status"
+
+    try:
+        installed = installed_versions()
+        packages = load_manifest(args.manifest, installed)
+        missing = missing_packages(packages, installed)
+        if command == "apply":
+            apply(packages, installed, args.noconfirm)
+        elif command == "plan":
+            for as_dependency in (False, True):
+                targets = targets_for(missing, as_dependency)
+                if targets:
+                    print(shlex.join(install_command(targets, as_dependency, False)))
+            if not missing:
+                print("All active declarations are installed.")
+        else:
+            explicit = installed.keys() & set(query("pacman", "-Qqe", allow_empty=True))
+            show_inventory(command, args, packages, installed, explicit, missing)
+    except subprocess.CalledProcessError as error:
+        print(f"pkgs: {error.cmd[0]} failed with exit status {error.returncode}", file=sys.stderr)
+        return error.returncode if error.returncode > 0 else 1
+    except (OSError, ValueError) as error:
+        print(f"pkgs: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+def show_inventory(command, args, packages, installed, explicit, missing):
+    if command == "extras":
+        rows = extra_packages(packages, installed, explicit, args.all, args.inactive)
+        if args.names:
+            for row in rows:
+                print(row[0])
+        elif rows:
+            if args.all:
+                show_table(("Installed package", "Version", "Installed as", "Manifest"), rows)
+            else:
+                show_table(("Installed package", "Version", "Manifest"),
+                           [(name, version, manifest) for name, version, _, manifest in rows])
+        else:
+            print("No unlisted installed packages for this view.")
+    elif command == "list":
+        headers = ("Package", "Status", "Version", "Installed as", "Note")
+        rows = []
+        for package in sorted(packages, key=lambda item: item.name):
+            if not package.active and not args.all:
+                continue
+            name = package.installed_name(installed)
+            if package.active:
+                status = "installed" if name else "missing"
+            else:
+                status = f"inactive ({package.inactive_reason})"
+            display_name = f"{package.name} → {name}" if name and name != package.name else package.name
+            rows.append((display_name, status, installed.get(name, "-"),
+                         reason(name, explicit) if name else "-", " ".join(package.note.splitlines())))
+        show_table(headers, rows, optional_last_column=True)
+    else:
+        active = sum(package.active for package in packages)
+        extras = extra_packages(packages, installed, explicit)
+        print(f"Manifest  {active - len(missing)} installed / {active} active  ·  "
+              f"{len(missing)} missing  ·  {len(packages) - active} inactive")
+        print(f"System    {len(installed)} installed  ·  {len(extras)} unlisted explicit")
+        if missing:
+            print()
+            show_table(("Missing package", "Install as"), [
+                (package.name, "dependency" if package.as_dependency else "explicit")
+                for package in missing
+            ])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

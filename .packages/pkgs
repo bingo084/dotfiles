@@ -18,6 +18,11 @@ import unicodedata
 
 MANIFEST = Path(__file__).resolve().with_name("packages.toml")
 CONDITIONS = {"btrfs", "intel-cpu", "intel-gpu", "nvidia-gpu"}
+VALUE_STYLES = {
+    "Status": {"installed": "32", "missing": "33", "inactive": "2"},
+    "Repository": {"foreign": "35", "unknown": "2"},
+    "Installed as": {"dependency": "2"},
+}
 
 
 @dataclass(frozen=True)
@@ -267,8 +272,23 @@ def edit_manifest(path, command, name, note=None):
         write_manifest(path, before, after)
     finally:
         os.close(directory)
-    print("\n".join(unified_diff(before.splitlines(), after.splitlines(),
-                                 fromfile=str(path), tofile=str(path), lineterm="")))
+    color = terminal_color()
+    for line in unified_diff(before.splitlines(), after.splitlines(),
+                             fromfile=str(path), tofile=str(path), lineterm=""):
+        if line.startswith(("--- ", "+++ ")):
+            style = "1"
+        else:
+            style = {"+": "32", "-": "31", "@": "36"}.get(line[:1])
+        print(paint(line, style, color))
+
+
+def terminal_color():
+    return (sys.stdout.isatty() and os.environ.get("TERM") not in (None, "", "dumb")
+            and not os.environ.get("NO_COLOR"))
+
+
+def paint(value, style, enabled):
+    return f"\x1b[{style}m{value}\x1b[0m" if enabled and style and value else value
 
 
 def display_width(value):
@@ -278,15 +298,39 @@ def display_width(value):
     )
 
 
-def show_table(headers, rows, *, optional_last_column=False):
+def value_style(label, value):
+    if value == "-":
+        return "2"
+    return VALUE_STYLES.get(label, {}).get(value.split(" ", 1)[0])
+
+
+def table_line(row, widths, styles, color):
+    return "  ".join(paint(value, style, color) + " " * (width - display_width(value))
+                     for value, width, style in zip(row, widths, styles)).rstrip()
+
+
+def show_table(headers, rows, *, optional_last_column=False, details=False):
     widths = [max(map(display_width, column)) for column in zip(headers, *rows)]
+    columns = shutil.get_terminal_size(fallback=(0, 0)).columns
+    table_width = sum(widths) + 2 * (len(widths) - 1)
     if optional_last_column:
-        columns = shutil.get_terminal_size(fallback=(0, 0)).columns
-        if 0 < columns < sum(widths) + 2 * (len(widths) - 1):
-            widths.pop()
-    for row in (headers, *rows):
-        print("  ".join(value + " " * (width - display_width(value))
-                        for value, width in zip(row, widths)).rstrip())
+        if 0 < columns < table_width:
+            table_width -= widths.pop() + 2
+
+    color = terminal_color()
+    header_styles = ("2", "1") if details else ("1",) * len(headers)
+    print(table_line(headers, widths, header_styles, color))
+    if color and rows:
+        if details:
+            print()
+        elif not columns or table_width <= columns:
+            print(paint("  ".join("─" * width for width in widths), "2", color))
+    for row in rows:
+        if details:
+            styles = ("2", value_style(row[0], row[1]))
+        else:
+            styles = (value_style(label, value) for label, value in zip(headers, row))
+        print(table_line(row, widths, styles, color))
 
 
 def missing_packages(packages, installed):
@@ -363,7 +407,7 @@ def show_package(name, declarations, packages, installed, explicit):
             rows.append(("Addons", ", ".join(addon.name for addon in declaration.addons)))
         rows.extend(("Note" if index == 0 else "", line)
                     for index, line in enumerate(declaration.note.splitlines()))
-    show_table(("Package", display_package_name(declared_name, installed_name)), rows)
+    show_table(("Package", display_package_name(declared_name, installed_name)), rows, details=True)
 
 
 def extra_packages(packages, installed, explicit, show_all=False):
@@ -519,12 +563,17 @@ def show_inventory(command, args, packages, installed, explicit, missing):
         active = sum(package.active for package in packages)
         extras = extra_packages(packages, installed, explicit)
         repositories = sync_repositories()
-        print(f"Manifest  {active - len(missing)} installed / {active} active  ·  "
-              f"{len(missing)} missing  ·  {len(packages) - active} inactive")
-        system = f"System    {len(installed)} installed  ·  {len(extras)} unlisted explicit"
+        color = terminal_color()
+        manifest_label = paint("Manifest", "1", color)
+        system_label = paint("System", "1", color)
+        missing_count = paint(f"{len(missing)} missing", "33" if missing else "2", color)
+        inactive_count = paint(f"{len(packages) - active} inactive", "2", color)
+        print(f"{manifest_label}  {active - len(missing)} installed / {active} active  ·  "
+              f"{missing_count}  ·  {inactive_count}")
+        system = f"{system_label}    {len(installed)} installed  ·  {len(extras)} unlisted explicit"
         if repositories is not None:
             foreign = sum(name not in repositories for name in installed)
-            system += f"  ·  {foreign} foreign"
+            system += "  ·  " + paint(f"{foreign} foreign", "35" if foreign else "2", color)
         print(system)
         if missing:
             print()

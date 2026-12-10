@@ -20,7 +20,6 @@ Library/
 .config/fontconfig/
 .config/systemd
 .config/environment.d
-.config/wal/
 .config/hypr/
 .config/xremap/
 .config/paru/

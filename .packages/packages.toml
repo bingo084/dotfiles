@@ -110,7 +110,6 @@ playerctl.note = "Media keys in Niri and Hyprland"
 polkit-kde-agent.note = "Authentication agent"
 power-profiles-daemon.note = "Power management"
 python.note = "pkgs and the package installation hook"
-python-pywal = {}
 python-tomlkit.note = "TOML parser for pkgs"
 qt6ct.note = "Qt theme for the desktop session"
 quickshell.addons = {

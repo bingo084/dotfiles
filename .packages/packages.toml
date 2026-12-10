@@ -2,8 +2,10 @@
 
 android-tools.note = "ADB command (adb, fastboot, etc.)"
 android-udev.note = "Mount device"
+archlinuxcn-keyring.note = "Package signing keys for the Arch Linux CN repository"
 atuin = {}
 awww.note = "Wallpaper"
+base.note = "Base Arch Linux system"
 base-devel.note = "Basic tools to build Arch Linux packages"
 bat = {}
 blueman.note = "Bluetooth"
@@ -52,6 +54,11 @@ github-cli = {}
 gnome-keyring.note = "Stores passwords and encryption keys"
 go = {}
 google-chrome = {}
+gptfdisk.note = "Inspect, edit, and repair GPT partition tables"
+grub = {
+  note = "Bootloader",
+  addons = { efibootmgr.note = "Manage UEFI boot entries" },
+}
 gvfs-mtp.note = "MTP support for file managers"
 hugo = {}
 hyprland.addons = {
@@ -68,6 +75,8 @@ intel-ucode.when = "intel-cpu"
 kitty = {}
 lazygit = {}
 libva-utils = {}
+linux.note = "Arch Linux kernel"
+linux-firmware.note = "Firmware for devices supported by the kernel"
 linux-headers = { when = "nvidia-gpu", if_installed = "linux" }
 linuxqq = {}
 mactahoe-icon-theme-git.addons.breeze-icons.note = "Fallback icons declared by MacTahoe"

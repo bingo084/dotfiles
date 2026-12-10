@@ -39,6 +39,10 @@ elif tool == "pacman" and args == ["-Qqe"]:
     for name, dependency in sorted(installed.items()):
         if not dependency:
             print(name)
+elif tool == "pacman" and args == ["-Qqd"]:
+    for name, dependency in sorted(installed.items()):
+        if dependency:
+            print(name)
 elif tool == "pacman" and args == ["-Q", "python", "python-tomlkit"]:
     sys.exit(0 if all(name in installed for name in args[1:]) else 1)
 elif tool == "pacman" and args == ["-Sl"]:
@@ -50,6 +54,12 @@ elif tool == "pacman" and args == ["-Sl"]:
     print("extra unlisted-tool 1.0-1 [installed]")
 elif tool == "sudo" and args == ["pacman", "-S", "--needed", "--noconfirm", "python", "python-tomlkit"]:
     installed.update({name: False for name in args[-2:]})
+    state.write_text(json.dumps(installed))
+elif tool == "sudo" and args[:4] == ["pacman", "-D", "--asexplicit", "--"]:
+    for name in args[4:]:
+        if not installed[name]:
+            sys.exit(f"{name} is already explicit")
+        installed[name] = False
     state.write_text(json.dumps(installed))
 elif tool == "paru" and args[:2] == ["-S", "--needed"]:
     targets = args[args.index("--") + 1:]
@@ -113,22 +123,23 @@ class PkgsTest(unittest.TestCase):
                          ["unlisted-library", "unlisted-tool"])
         listing = self.cli("list")
         self.assertNotIn("Installed package", listing.splitlines()[0])
+        self.assertNotIn("Installed as", listing.splitlines()[0])
         self.assertIn("Note", listing.splitlines()[0])
         self.assertIn("Use this for the desktop", listing)
         self.assertRegex(listing, r"desktop-tool[^\n]*\n  ├─ desktop-addon[^\n]*\n  └─ linux-headers")
-        self.assertRegex(listing, r"niri → niri-git\s+installed\s+1.0-1\s+explicit\s+foreign")
+        self.assertRegex(listing, r"niri → niri-git\s+installed\s+1.0-1\s+foreign")
         self.assertRegex(listing, r"linux-headers\s+inactive\s+1.0-1")
         self.assertNotIn("requires installed package linux", listing)
         self.assertIn("2 foreign", self.cli("status"))
         self.assertNotIn("linux-headers", self.cli("plan"))
-        self.env["COLUMNS"] = "55"
+        self.env["COLUMNS"] = "45"
         narrow_listing = self.cli("list")
         self.assertNotIn("Note", narrow_listing.splitlines()[0])
         self.assertNotIn("Use this for the desktop", narrow_listing)
         self.assertFalse(self.log.exists())
 
     def test_list_filters_notes_even_when_hidden_and_matches_aliases(self):
-        self.env["COLUMNS"] = "55"
+        self.env["COLUMNS"] = "45"
         listing = self.cli("list", "USE THIS")
         self.assertIn("desktop-tool", listing)
         self.assertNotIn("desktop-addon", listing)
@@ -142,7 +153,7 @@ class PkgsTest(unittest.TestCase):
 
     def test_inventory_remains_available_without_sync_databases(self):
         self.env["PKGS_TEST_NO_SYNC_DATABASES"] = "1"
-        self.assertRegex(self.cli("list", "niri"), r"explicit\s+unknown")
+        self.assertRegex(self.cli("list", "niri"), r"1.0-1\s+unknown")
         self.assertRegex(self.cli("extras"), r"unlisted-tool\s+1.0-1\s+unknown")
         self.assertNotIn("foreign", self.cli("status"))
 
@@ -158,6 +169,7 @@ class PkgsTest(unittest.TestCase):
         alternative = self.cli("show", "niri-git")
         self.assertRegex(alternative, r"Package\s+niri → niri-git\n")
         self.assertNotIn("Accepts", alternative)
+        self.assertNotIn("Installed as", alternative)
         self.assertRegex(alternative, r"Repository\s+foreign")
         self.manifest.write_text(MANIFEST.replace('["niri-git"]', '["niri-git", "niri-alt"]'))
         self.assertRegex(self.cli("show", "niri"), r"Accepts\s+niri-git, niri-alt")
@@ -174,10 +186,26 @@ class PkgsTest(unittest.TestCase):
         installed["desktop-gate"] = False
         self.installed.write_text(json.dumps(installed))
         self.assertEqual(self.cli("plan").splitlines(), [
-            "paru -S --needed -- desktop-tool",
-            "paru -S --needed --asdeps -- desktop-addon",
+            "paru -S --needed -- desktop-tool desktop-addon",
         ])
         self.assertFalse(self.log.exists())
+
+    def test_apply_marks_installed_declarations_explicit_without_reinstalling(self):
+        installed = json.loads(self.installed.read_text())
+        installed.update({"desktop-tool": False, "desktop-addon": True, "niri-git": True})
+        self.installed.write_text(json.dumps(installed))
+        self.assertEqual(self.cli("plan").splitlines(), [
+            "sudo pacman -D --asexplicit -- desktop-addon niri-git",
+        ])
+
+        self.cli("apply")
+
+        installed["desktop-addon"] = False
+        installed["niri-git"] = False
+        self.assertEqual(json.loads(self.installed.read_text()), installed)
+        self.assertFalse(self.log.exists())
+        self.assertIn("All active declarations are installed", self.cli("plan"))
+        self.cli("apply")
 
     def test_apply_rechecks_conditions_after_each_installation_batch(self):
         self.manifest.write_text('''
@@ -191,7 +219,7 @@ blocked.if_installed = "absent"
 
         self.assertEqual(self.log.read_text().splitlines(), ["foundation", "middle", "helper", "final"])
         installed = json.loads(self.installed.read_text())
-        self.assertTrue(installed["helper"])
+        self.assertFalse(installed["helper"])
         self.assertFalse(installed["final"])
         self.assertNotIn("blocked", installed)
         self.assertIn("All active declarations are installed", self.cli("plan"))
@@ -245,6 +273,9 @@ blocked.if_installed = "absent"
 
     @unittest.skipUnless(shutil.which("chezmoi"), "chezmoi is required for the hook test")
     def test_hook_propagates_failure_and_retries_only_the_missing_batch(self):
+        self.manifest.write_text(MANIFEST.replace(
+            "desktop-addon = {}", 'desktop-addon.if_installed = "desktop-tool"'
+        ))
         hook = Path(".chezmoiscripts/run_before_install_packages.sh.tmpl")
         after = self.source / hook.parent / "run_after_check.sh"
         after.parent.mkdir()
@@ -275,7 +306,7 @@ blocked.if_installed = "absent"
         cli = self.destination / ".local/bin/pkgs"
         result = subprocess.check_output([cli, "plan"], text=True, env=self.env)
         self.assertIn("All active declarations are installed", result)
-        self.assertTrue(json.loads(self.installed.read_text())["desktop-addon"])
+        self.assertFalse(json.loads(self.installed.read_text())["desktop-addon"])
 
         subprocess.run(command, env=self.env, check=True, capture_output=True)
         self.assertEqual(self.log.read_text().splitlines(),

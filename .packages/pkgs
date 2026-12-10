@@ -38,7 +38,6 @@ class Declaration:
 @dataclass(frozen=True)
 class Package:
     name: str
-    as_dependency: bool
     inactive_reason: str | None
     alternatives: tuple[str, ...]
     note: str
@@ -132,15 +131,14 @@ def read_declaration(name, fields, parent=None):
     return Declaration(name, when, prerequisite, alternatives, note, addons)
 
 
-def resolve_package(declaration, installed, conditions, *, as_dependency=False, parent_reason=None):
+def resolve_package(declaration, installed, conditions, *, parent_reason=None):
     inactive_reason = parent_reason
     if inactive_reason is None:
         if declaration.when and declaration.when not in conditions:
             inactive_reason = f"requires {declaration.when}"
         elif declaration.if_installed and declaration.if_installed not in installed:
             inactive_reason = f"requires installed package {declaration.if_installed}"
-    return Package(declaration.name, as_dependency, inactive_reason,
-                   declaration.alternatives, declaration.note)
+    return Package(declaration.name, inactive_reason, declaration.alternatives, declaration.note)
 
 
 def parse_manifest(path, source):
@@ -183,8 +181,7 @@ def resolve_packages(declarations, installed, conditions):
         package = resolve_package(declaration, installed, conditions)
         packages.append(package)
         packages.extend(
-            resolve_package(addon, installed, conditions, as_dependency=True,
-                            parent_reason=package.inactive_reason)
+            resolve_package(addon, installed, conditions, parent_reason=package.inactive_reason)
             for addon in declaration.addons
         )
 
@@ -375,7 +372,7 @@ def package_repository(name, installed, repositories):
     return repositories.get(name, "foreign" if name in installed else None)
 
 
-def show_package(name, declarations, packages, installed, explicit):
+def show_package(name, declarations, packages, installed):
     name = package_name(name, "command line")
     package = next((item for item in packages if name in (item.name, *item.alternatives)), None)
     if package is None and name not in installed:
@@ -386,7 +383,7 @@ def show_package(name, declarations, packages, installed, explicit):
     status = package_status(package, installed_name, explain_inactive=True) if package else "installed"
     rows = [("Status", status)]
     if installed_name:
-        rows.extend((("Version", installed[installed_name]), ("Installed as", reason(installed_name, explicit))))
+        rows.append(("Version", installed[installed_name]))
 
     repository = package_repository(installed_name or declared_name, installed, sync_repositories())
     rows.append(("Repository", repository or "(not in sync databases)"))
@@ -422,24 +419,26 @@ def extra_packages(packages, installed, explicit, show_all=False):
     return sorted(names - declared)
 
 
-def install_command(targets, as_dependency, noconfirm):
+def install_command(targets, noconfirm):
     command = ["paru", "-S", "--needed"]
-    if as_dependency:
-        command.append("--asdeps")
     if noconfirm:
         command.append("--noconfirm")
     return [*command, "--", *targets]
 
 
-def targets_for(packages, as_dependency):
-    return [package.name for package in packages if package.as_dependency == as_dependency]
+def mark_explicit_command(packages, installed):
+    dependencies = set(query("pacman", "-Qqd", allow_empty=True))
+    targets = [
+        name for package in packages
+        if (name := package.installed_name(installed)) in dependencies
+    ]
+    return ["sudo", "pacman", "-D", "--asexplicit", "--", *targets] if targets else None
 
 
 def apply(declarations, installed, conditions, noconfirm):
-    missing = missing_packages(resolve_packages(declarations, installed, conditions), installed)
-    if not missing:
-        return
-    if not shutil.which("paru"):
+    packages = resolve_packages(declarations, installed, conditions)
+    missing = missing_packages(packages, installed)
+    if missing and not shutil.which("paru"):
         lookup = subprocess.run(["pacman", "-Si", "paru"], capture_output=True)
         if lookup.returncode != 0:
             raise ValueError("paru is required. Install it or configure a sync repository that provides it.")
@@ -448,27 +447,33 @@ def apply(declarations, installed, conditions, noconfirm):
             command.append("--noconfirm")
         subprocess.run([*command, "paru"], check=True)
         installed = installed_versions()
-        missing = missing_packages(resolve_packages(declarations, installed, conditions), installed)
+        packages = resolve_packages(declarations, installed, conditions)
+        missing = missing_packages(packages, installed)
 
     attempted = set()
     while missing:
-        as_dependency = all(package.as_dependency for package in missing)
-        targets = targets_for(missing, as_dependency)
+        targets = [package.name for package in missing]
         still_missing = attempted.intersection(targets)
         if still_missing:
             raise ValueError("still missing after installation: " + ", ".join(sorted(still_missing)))
         print(f"Installing {len(targets)} package(s)…", flush=True)
-        subprocess.run(install_command(targets, as_dependency, noconfirm), check=True)
+        subprocess.run(install_command(targets, noconfirm), check=True)
         attempted.update(targets)
         installed = installed_versions()
-        missing = missing_packages(resolve_packages(declarations, installed, conditions), installed)
+        packages = resolve_packages(declarations, installed, conditions)
+        missing = missing_packages(packages, installed)
+
+    command = mark_explicit_command(packages, installed)
+    if command:
+        subprocess.run(command, check=True)
 
 
 def main():
     parser = argparse.ArgumentParser(
         description="Manage the chezmoi Arch package manifest and install declared packages.",
         epilog="Without a command, show status. All views are read-only. Apply installs missing "
-               "packages, and leaves removals and system upgrades to pacman/paru.",
+               "packages and marks installed declarations as explicit. Removals and system "
+               "upgrades are handled by pacman/paru.",
     )
     parser.add_argument("--manifest", type=Path, default=MANIFEST, help="use a different TOML manifest")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
@@ -485,8 +490,8 @@ def main():
     additions.add_argument("--note", help="describe why the package is included")
     removals = commands.add_parser("remove", help="remove a package declaration from the manifest")
     removals.add_argument("name", metavar="PACKAGE")
-    commands.add_parser("plan", help="preview install targets without making changes")
-    sync = commands.add_parser("apply", help="install missing packages")
+    commands.add_parser("plan", help="preview package installation and reason changes")
+    sync = commands.add_parser("apply", help="install missing packages and mark declarations explicit")
     sync.add_argument("--noconfirm", action="store_true", help="pass --noconfirm to the package manager")
     args = parser.parse_args()
     command = args.command or "status"
@@ -505,20 +510,20 @@ def main():
         packages = resolve_packages(declarations, installed, conditions)
         missing = missing_packages(packages, installed)
         if command == "plan":
-            for as_dependency in (False, True):
-                targets = targets_for(missing, as_dependency)
-                if targets:
-                    print(shlex.join(install_command(targets, as_dependency, False)))
-            if not missing:
+            if missing:
+                print(shlex.join(install_command([package.name for package in missing], False)))
+            mark_command = mark_explicit_command(packages, installed)
+            if mark_command:
+                print(shlex.join(mark_command))
+            if not missing and not mark_command:
                 print("All active declarations are installed.")
+        elif command == "show":
+            show_package(args.name, declarations, packages, installed)
+        elif command == "list":
+            list_packages(args.keyword, declarations, packages, installed)
         else:
             explicit = installed.keys() & set(query("pacman", "-Qqe", allow_empty=True))
-            if command == "show":
-                show_package(args.name, declarations, packages, installed, explicit)
-            elif command == "list":
-                list_packages(args.keyword, declarations, packages, installed, explicit)
-            else:
-                show_inventory(command, args, packages, installed, explicit, missing)
+            show_inventory(command, args, packages, installed, explicit, missing)
     except subprocess.CalledProcessError as error:
         print(f"pkgs: {error.cmd[0]} failed with exit status {error.returncode}", file=sys.stderr)
         return error.returncode if error.returncode > 0 else 1
@@ -530,7 +535,7 @@ def main():
     return 0
 
 
-def list_packages(keyword, declarations, packages, installed, explicit):
+def list_packages(keyword, declarations, packages, installed):
     search = keyword.casefold() if keyword else ""
     matches = {
         package.name: package for package in packages
@@ -541,7 +546,7 @@ def list_packages(keyword, declarations, packages, installed, explicit):
         print(f"No declarations match {keyword!r}.")
         return
 
-    headers = ("Package", "Status", "Version", "Installed as", "Repository", "Note")
+    headers = ("Package", "Status", "Version", "Repository", "Note")
     repositories = sync_repositories()
     rows = []
     for root in sorted(declarations, key=lambda entry: entry.name):
@@ -558,8 +563,7 @@ def list_packages(keyword, declarations, packages, installed, explicit):
                 else:
                     display_name = f"{display_name} (addon of {root.name})"
             repository = package_repository(name or package.name, installed, repositories)
-            rows.append((display_name, status, installed.get(name, "-"),
-                         reason(name, explicit) if name else "-", repository or "-",
+            rows.append((display_name, status, installed.get(name, "-"), repository or "-",
                          " ".join(package.note.splitlines())))
     has_notes = any(row[-1] for row in rows)
     show_table(headers if has_notes else headers[:-1], rows, optional_last_column=has_notes)
@@ -603,9 +607,8 @@ def show_inventory(command, args, packages, installed, explicit, missing):
         print(system)
         if missing:
             print()
-            show_table(("Missing package", "Install as", "Repository"), [
-                (package.name, "dependency" if package.as_dependency else "explicit",
-                 package_repository(package.name, installed, repositories) or "-")
+            show_table(("Missing package", "Repository"), [
+                (package.name, package_repository(package.name, installed, repositories) or "-")
                 for package in missing
             ])
 

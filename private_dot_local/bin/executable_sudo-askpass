@@ -1,0 +1,3 @@
+#!/bin/sh
+export GTK_IM_MODULE=gtk-im-context-simple
+exec /usr/lib/seahorse/ssh-askpass "$@"

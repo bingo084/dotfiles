@@ -95,6 +95,35 @@ commit_configs() {
     fi
 }
 
+refresh_monique_index() (
+    path=$1
+    case "$path" in
+        .app-configs/.config/monique/settings.json|.app-configs/.config/monique/profiles/*.json) ;;
+        *) exit 0 ;;
+    esac
+    pathspec=":(literal)$path"
+    [[ -f "$path" && ! -L "$path" ]] || exit 0
+    [[ -n $(git diff-files --name-only --diff-filter=M -- "$pathspec") ]] || exit 0
+    [[ $(git check-attr filter -- "$path") == "$path: filter: monique-state" ]] || exit 0
+    git diff --quiet -- "$pathspec" || exit 0
+
+    # Refresh stat data early, publishing the index only if the staged entry is unchanged.
+    index=$(git rev-parse --git-path index) || exit 0
+    lock="$index.lock"
+    (set -o noclobber; : > "$lock") 2>/dev/null || exit 0
+    trap 'rm -f -- "$lock"' EXIT
+    trap 'exit 0' HUP INT TERM
+    cp -- "$index" "$lock" || exit 0
+    export GIT_INDEX_FILE="$lock"
+    before=$(git ls-files --stage -- "$pathspec") || exit 0
+    [[ -n "$before" ]] || exit 0
+    git add --update -- "$pathspec" || exit 0
+    after=$(git ls-files --stage -- "$pathspec") || exit 0
+    [[ "$before" == "$after" ]] || exit 0
+    mv -- "$lock" "$index" || exit 0
+    trap - EXIT
+)
+
 watch_configs() {
     if (( $# != 0 )); then
         printf 'Usage: app-config watch\n' >&2
@@ -104,10 +133,13 @@ watch_configs() {
     cd -- "$(chezmoi source-path)"
     mkdir -p -- .app-configs
     # Keep monitoring while waiting, so each new event restarts the quiet period.
-    inotifywait --monitor --recursive --format '%e' \
+    inotifywait --monitor --recursive --format '%w%f%0' --no-newline \
         --event close_write,create,delete,move .app-configs/ |
-        while IFS= read -r event; do
-            while IFS= read -r -t 30 event; do :; done
+        while IFS= read -r -d '' path; do
+            refresh_monique_index "$path"
+            while IFS= read -r -d '' -t 30 path; do
+                refresh_monique_index "$path"
+            done
             # Reuse the timer's service to serialize background commits and pushes.
             if ! systemctl --user start app-config-commit.service; then
                 printf 'Commit/push failed; the timer will retry.\n' >&2

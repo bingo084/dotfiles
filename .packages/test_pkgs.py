@@ -45,6 +45,8 @@ elif tool == "pacman" and args == ["-Qqd"]:
             print(name)
 elif tool == "pacman" and args == ["-Q", "python", "python-tomlkit"]:
     sys.exit(0 if all(name in installed for name in args[1:]) else 1)
+elif tool == "pacman" and args == ["-Si", "paru"]:
+    sys.exit(1 if os.environ.get("PKGS_TEST_NO_PARU_IN_REPOS") else 0)
 elif tool == "pacman" and args == ["-Sl"]:
     if os.environ.get("PKGS_TEST_NO_SYNC_DATABASES"):
         sys.exit(1)
@@ -55,6 +57,12 @@ elif tool == "pacman" and args == ["-Sl"]:
 elif tool == "sudo" and args == ["pacman", "-S", "--needed", "--noconfirm", "python", "python-tomlkit"]:
     installed.update({name: False for name in args[-2:]})
     state.write_text(json.dumps(installed))
+elif tool == "sudo" and args == ["pacman", "-S", "--needed", "paru"]:
+    installed["paru"] = False
+    state.write_text(json.dumps(installed))
+    paru = Path(__file__).with_name("paru")
+    paru.write_bytes(Path(__file__).read_bytes())
+    paru.chmod(0o755)
 elif tool == "sudo" and args[:4] == ["pacman", "-D", "--asexplicit", "--"]:
     for name in args[4:]:
         if not installed[name]:
@@ -110,17 +118,21 @@ class PkgsTest(unittest.TestCase):
         ).stdout
 
     def test_inventory_distinguishes_alternatives_inactive_entries_and_dependencies(self):
-        self.assertEqual(self.cli("extras", "--names").splitlines(), ["unlisted-tool"])
-        extras = self.cli("extras")
-        self.assertNotIn("Installed as", extras.splitlines()[0])
-        self.assertNotIn("Manifest", extras.splitlines()[0])
-        self.assertRegex(extras, r"unlisted-tool\s+1.0-1\s+extra\n")
-        all_extras = self.cli("extras", "--all")
-        self.assertIn("Installed as", all_extras.splitlines()[0])
-        self.assertNotIn("Manifest", all_extras.splitlines()[0])
-        self.assertRegex(all_extras, r"unlisted-library\s+1.0-1\s+dependency\s+foreign\n")
-        self.assertEqual(self.cli("extras", "--all", "--names").splitlines(),
-                         ["unlisted-library", "unlisted-tool"])
+        self.assertEqual(self.cli("unmanaged", "--names").splitlines(),
+                         ["linux-headers", "unlisted-tool"])
+        unmanaged = self.cli("unmanaged")
+        self.assertNotIn("Installed as", unmanaged.splitlines()[0])
+        self.assertNotIn("Manifest", unmanaged.splitlines()[0])
+        self.assertRegex(unmanaged, r"unlisted-tool\s+1.0-1\s+extra\n")
+        self.assertRegex(unmanaged, r"linux-headers\s+1.0-1\s+core\n")
+        all_unmanaged = self.cli("unmanaged", "--all")
+        self.assertIn("Installed as", all_unmanaged.splitlines()[0])
+        self.assertNotIn("Manifest", all_unmanaged.splitlines()[0])
+        self.assertRegex(all_unmanaged, r"unlisted-library\s+1.0-1\s+dependency\s+foreign\n")
+        all_names = self.cli("unmanaged", "--all", "--names")
+        self.assertEqual(all_names.splitlines(),
+                         ["linux-headers", "unlisted-library", "unlisted-tool"])
+        self.assertEqual(self.cli("extras", "--all", "--names"), all_names)
         listing = self.cli("list")
         self.assertNotIn("Installed package", listing.splitlines()[0])
         self.assertNotIn("Installed as", listing.splitlines()[0])
@@ -130,7 +142,9 @@ class PkgsTest(unittest.TestCase):
         self.assertRegex(listing, r"niri → niri-git\s+installed\s+1.0-1\s+foreign")
         self.assertRegex(listing, r"linux-headers\s+inactive\s+1.0-1")
         self.assertNotIn("requires installed package linux", listing)
-        self.assertIn("2 foreign", self.cli("status"))
+        status = self.cli("status")
+        self.assertIn("2 unmanaged (explicit)", status)
+        self.assertIn("2 foreign", status)
         self.assertNotIn("linux-headers", self.cli("plan"))
         self.env["COLUMNS"] = "45"
         narrow_listing = self.cli("list")
@@ -154,7 +168,7 @@ class PkgsTest(unittest.TestCase):
     def test_inventory_remains_available_without_sync_databases(self):
         self.env["PKGS_TEST_NO_SYNC_DATABASES"] = "1"
         self.assertRegex(self.cli("list", "niri"), r"1.0-1\s+unknown")
-        self.assertRegex(self.cli("extras"), r"unlisted-tool\s+1.0-1\s+unknown")
+        self.assertRegex(self.cli("unmanaged"), r"unlisted-tool\s+1.0-1\s+unknown")
         self.assertNotIn("foreign", self.cli("status"))
 
     def test_show_includes_package_details_and_local_repository(self):
@@ -190,10 +204,15 @@ class PkgsTest(unittest.TestCase):
         ])
         self.assertFalse(self.log.exists())
 
-    def test_apply_marks_installed_declarations_explicit_without_reinstalling(self):
+    def test_apply_marks_only_active_declarations_explicit_without_reinstalling(self):
         installed = json.loads(self.installed.read_text())
-        installed.update({"desktop-tool": False, "desktop-addon": True, "niri-git": True})
+        installed.update({
+            "desktop-tool": False, "desktop-addon": True,
+            "niri-git": True, "linux-headers": True,
+        })
         self.installed.write_text(json.dumps(installed))
+        self.assertEqual(self.cli("unmanaged", "--names").splitlines(), ["unlisted-tool"])
+        self.assertIn("linux-headers", self.cli("unmanaged", "--all", "--names").splitlines())
         self.assertEqual(self.cli("plan").splitlines(), [
             "sudo pacman -D --asexplicit -- desktop-addon niri-git",
         ])
@@ -205,9 +224,21 @@ class PkgsTest(unittest.TestCase):
         self.assertEqual(json.loads(self.installed.read_text()), installed)
         self.assertFalse(self.log.exists())
         self.assertIn("All active declarations are installed", self.cli("plan"))
+
+        installed["linux"] = False
+        self.installed.write_text(json.dumps(installed))
+        self.assertNotIn("linux-headers", self.cli("unmanaged", "--all", "--names").splitlines())
+        self.assertEqual(self.cli("plan").splitlines(), [
+            "sudo pacman -D --asexplicit -- linux-headers",
+        ])
+
         self.cli("apply")
 
-    def test_apply_rechecks_conditions_after_each_installation_batch(self):
+        installed["linux-headers"] = False
+        self.assertEqual(json.loads(self.installed.read_text()), installed)
+        self.assertFalse(self.log.exists())
+
+    def test_plan_and_apply_recheck_conditions_after_each_installation_batch(self):
         self.manifest.write_text('''
 foundation.addons.helper.if_installed = "middle"
 middle.if_installed = "foundation"
@@ -215,13 +246,48 @@ final.if_installed = "helper"
 blocked.if_installed = "absent"
 ''')
 
+        batches = ["foundation", "middle", "helper", "final"]
+        before = self.installed.read_bytes()
+        self.assertEqual(self.cli("plan").splitlines(), [
+            f"paru -S --needed -- {package}" for package in batches
+        ])
+        self.assertEqual(self.installed.read_bytes(), before)
+        self.assertFalse(self.log.exists())
+
         self.cli("apply")
 
-        self.assertEqual(self.log.read_text().splitlines(), ["foundation", "middle", "helper", "final"])
+        self.assertEqual(self.log.read_text().splitlines(), batches)
         installed = json.loads(self.installed.read_text())
         self.assertFalse(installed["helper"])
         self.assertFalse(installed["final"])
         self.assertNotIn("blocked", installed)
+        self.assertIn("All active declarations are installed", self.cli("plan"))
+
+    def test_plan_includes_paru_bootstrap_and_reevaluates_its_prerequisites(self):
+        self.env["PATH"] = str(self.path / "bin")
+        paru = self.path / "bin" / "paru"
+        paru.unlink()
+        self.manifest.write_text('paru = {}\nhelper.if_installed = "paru"\n')
+        before = self.installed.read_bytes()
+
+        self.env["PKGS_TEST_NO_PARU_IN_REPOS"] = "1"
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            self.cli("plan")
+        self.assertIn("paru is required", failure.exception.stderr)
+        del self.env["PKGS_TEST_NO_PARU_IN_REPOS"]
+
+        self.assertEqual(self.cli("plan").splitlines(), [
+            "sudo pacman -S --needed paru",
+            "paru -S --needed -- helper",
+        ])
+        self.assertFalse(paru.exists())
+        self.assertEqual(self.installed.read_bytes(), before)
+        self.assertFalse(self.log.exists())
+
+        self.cli("apply")
+
+        self.assertTrue(paru.exists())
+        self.assertEqual(self.log.read_text().splitlines(), ["helper"])
         self.assertIn("All active declarations are installed", self.cli("plan"))
 
     def test_apply_stops_if_an_installation_leaves_a_target_missing(self):

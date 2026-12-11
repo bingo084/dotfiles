@@ -410,13 +410,13 @@ def show_package(name, declarations, packages, installed):
     show_table(("Package", display_package_name(declared_name, installed_name)), rows, details=True)
 
 
-def extra_packages(packages, installed, explicit, show_all=False):
-    declared = {
-        name for package in packages
+def unmanaged_packages(packages, installed, explicit, show_all=False):
+    active_names = {
+        name for package in packages if package.active
         for name in (package.name, *package.alternatives)
     }
     names = installed.keys() if show_all else explicit
-    return sorted(names - declared)
+    return sorted(names - active_names)
 
 
 def install_command(targets, noconfirm):
@@ -430,41 +430,55 @@ def mark_explicit_command(packages, installed):
     dependencies = set(query("pacman", "-Qqd", allow_empty=True))
     targets = [
         name for package in packages
-        if (name := package.installed_name(installed)) in dependencies
+        if package.active and (name := package.installed_name(installed)) in dependencies
     ]
     return ["sudo", "pacman", "-D", "--asexplicit", "--", *targets] if targets else None
 
 
-def apply(declarations, installed, conditions, noconfirm):
-    packages = resolve_packages(declarations, installed, conditions)
-    missing = missing_packages(packages, installed)
-    if missing and not shutil.which("paru"):
-        lookup = subprocess.run(["pacman", "-Si", "paru"], capture_output=True)
-        if lookup.returncode != 0:
-            raise ValueError("paru is required. Install it or configure a sync repository that provides it.")
-        command = ["sudo", "pacman", "-S", "--needed"]
-        if noconfirm:
-            command.append("--noconfirm")
-        subprocess.run([*command, "paru"], check=True)
-        installed = installed_versions()
+def install_batch(command, targets, installed, dry_run):
+    if dry_run:
+        print(shlex.join(command))
+        return installed.union(targets)
+    subprocess.run(command, check=True)
+    return set(installed_versions())
+
+
+def apply(declarations, installed, conditions, noconfirm, *, dry_run=False):
+    installed = set(installed)
+    attempted = set()
+    while True:
         packages = resolve_packages(declarations, installed, conditions)
         missing = missing_packages(packages, installed)
+        if not missing:
+            break
 
-    attempted = set()
-    while missing:
+        if not attempted and not shutil.which("paru"):
+            lookup = subprocess.run(["pacman", "-Si", "paru"], capture_output=True)
+            if lookup.returncode != 0:
+                raise ValueError("paru is required. Install it or configure a sync repository that provides it.")
+            command = ["sudo", "pacman", "-S", "--needed"]
+            if noconfirm:
+                command.append("--noconfirm")
+            installed = install_batch([*command, "paru"], ["paru"], installed, dry_run)
+            attempted.add("paru")
+            continue
+
         targets = [package.name for package in missing]
         still_missing = attempted.intersection(targets)
         if still_missing:
             raise ValueError("still missing after installation: " + ", ".join(sorted(still_missing)))
-        print(f"Installing {len(targets)} package(s)…", flush=True)
-        subprocess.run(install_command(targets, noconfirm), check=True)
+        if not dry_run:
+            print(f"Installing {len(targets)} package(s)…", flush=True)
+        installed = install_batch(install_command(targets, noconfirm), targets, installed, dry_run)
         attempted.update(targets)
-        installed = installed_versions()
-        packages = resolve_packages(declarations, installed, conditions)
-        missing = missing_packages(packages, installed)
 
     command = mark_explicit_command(packages, installed)
-    if command:
+    if dry_run:
+        if command:
+            print(shlex.join(command))
+        elif not attempted:
+            print("All active declarations are installed.")
+    elif command:
         subprocess.run(command, check=True)
 
 
@@ -472,7 +486,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Manage the chezmoi Arch package manifest and install declared packages.",
         epilog="Without a command, show status. All views are read-only. Apply installs missing "
-               "packages and marks installed declarations as explicit. Removals and system "
+               "packages and marks active declarations as explicit. Removals and system "
                "upgrades are handled by pacman/paru.",
     )
     parser.add_argument("--manifest", type=Path, default=MANIFEST, help="use a different TOML manifest")
@@ -482,16 +496,25 @@ def main():
     listing.add_argument("keyword", nargs="?", help="filter package names and notes")
     details = commands.add_parser("show", help="show details about one package")
     details.add_argument("name", metavar="PACKAGE")
-    extras = commands.add_parser("extras", help="list installed packages absent from the manifest")
-    extras.add_argument("--all", action="store_true", help="also include unlisted packages installed as dependencies")
-    extras.add_argument("--names", action="store_true", help="print only package names")
+    unmanaged = commands.add_parser(
+        "unmanaged", aliases=["extras"], help="list installed packages outside the active manifest",
+    )
+    unmanaged.set_defaults(command="unmanaged")
+    unmanaged.add_argument("--all", action="store_true", help="also include packages installed as dependencies")
+    unmanaged.add_argument("--names", action="store_true", help="print only package names")
     additions = commands.add_parser("add", help="add a package to the manifest")
     additions.add_argument("name", metavar="PACKAGE")
     additions.add_argument("--note", help="describe why the package is included")
     removals = commands.add_parser("remove", help="remove a package declaration from the manifest")
     removals.add_argument("name", metavar="PACKAGE")
-    commands.add_parser("plan", help="preview package installation and reason changes")
-    sync = commands.add_parser("apply", help="install missing packages and mark declarations explicit")
+    commands.add_parser(
+        "plan",
+        help="preview installation batches and reason changes",
+        description="Preview the paru bootstrap, installation batches and reason changes. "
+                    "Each batch assumes its named targets install successfully. "
+                    "The package manager resolves indirect changes during apply.",
+    )
+    sync = commands.add_parser("apply", help="install missing packages and mark active declarations explicit")
     sync.add_argument("--noconfirm", action="store_true", help="pass --noconfirm to the package manager")
     args = parser.parse_args()
     command = args.command or "status"
@@ -503,27 +526,19 @@ def main():
 
         installed = installed_versions()
         declarations, conditions = load_manifest(args.manifest)
-        if command == "apply":
-            apply(declarations, installed, conditions, args.noconfirm)
+        if command in ("apply", "plan"):
+            apply(declarations, installed, conditions, getattr(args, "noconfirm", False),
+                  dry_run=command == "plan")
             return 0
 
         packages = resolve_packages(declarations, installed, conditions)
-        missing = missing_packages(packages, installed)
-        if command == "plan":
-            if missing:
-                print(shlex.join(install_command([package.name for package in missing], False)))
-            mark_command = mark_explicit_command(packages, installed)
-            if mark_command:
-                print(shlex.join(mark_command))
-            if not missing and not mark_command:
-                print("All active declarations are installed.")
-        elif command == "show":
+        if command == "show":
             show_package(args.name, declarations, packages, installed)
         elif command == "list":
             list_packages(args.keyword, declarations, packages, installed)
         else:
             explicit = installed.keys() & set(query("pacman", "-Qqe", allow_empty=True))
-            show_inventory(command, args, packages, installed, explicit, missing)
+            show_inventory(command, args, packages, installed, explicit, missing_packages(packages, installed))
     except subprocess.CalledProcessError as error:
         print(f"pkgs: {error.cmd[0]} failed with exit status {error.returncode}", file=sys.stderr)
         return error.returncode if error.returncode > 0 else 1
@@ -570,8 +585,8 @@ def list_packages(keyword, declarations, packages, installed):
 
 
 def show_inventory(command, args, packages, installed, explicit, missing):
-    if command == "extras":
-        names = extra_packages(packages, installed, explicit, args.all)
+    if command == "unmanaged":
+        names = unmanaged_packages(packages, installed, explicit, args.all)
         if args.names:
             for name in names:
                 print(name)
@@ -588,10 +603,10 @@ def show_inventory(command, args, packages, installed, explicit, missing):
                 table.append((*row, package_repository(name, installed, repositories)))
             show_table((*headers, "Repository"), table)
         else:
-            print("No unlisted installed packages for this view.")
+            print("No installed packages outside the active manifest for this view.")
     else:
         active = sum(package.active for package in packages)
-        extras = extra_packages(packages, installed, explicit)
+        unmanaged = unmanaged_packages(packages, installed, explicit)
         repositories = sync_repositories()
         color = terminal_color()
         manifest_label = paint("Manifest", "1", color)
@@ -600,7 +615,7 @@ def show_inventory(command, args, packages, installed, explicit, missing):
         inactive_count = paint(f"{len(packages) - active} inactive", "2", color)
         print(f"{manifest_label}  {active - len(missing)} installed / {active} active  ·  "
               f"{missing_count}  ·  {inactive_count}")
-        system = f"{system_label}    {len(installed)} installed  ·  {len(extras)} unlisted explicit"
+        system = f"{system_label}    {len(installed)} installed  ·  {len(unmanaged)} unmanaged (explicit)"
         if repositories is not None:
             foreign = sum(name not in repositories for name in installed)
             system += "  ·  " + paint(f"{foreign} foreign", "35" if foreign else "2", color)

@@ -6,7 +6,7 @@ import shutil
 import sys
 import tempfile
 
-from kitty.fast_data_types import add_timer, current_focused_os_window_id
+from kitty.fast_data_types import add_timer, current_focused_os_window_id, remove_timer
 from kitty.utils import log_error
 
 _busctl = shutil.which("busctl") if sys.platform.startswith("linux") else None
@@ -63,6 +63,10 @@ def _call(boss, method, args, callback):
 
     def completed(status, error):
         global _warned
+        if output.closed:
+            return
+        if timer is not None:
+            remove_timer(timer)
         output.seek(0)
         result = output.read().decode(errors="replace").strip()
         errors.seek(0)
@@ -75,6 +79,18 @@ def _call(boss, method, args, callback):
             log_error(f"Rime input method: {error or message or 'D-Bus request failed'}")
         callback(ok, result)
 
+    def timed_out(_):
+        nonlocal timer
+        timer = None
+        # Kitty can miss a short-lived child's exit. Drop only our own stale callback.
+        callbacks = getattr(boss, "background_process_death_notify_map", {})
+        for pid, cb in callbacks.items():
+            if cb is completed:
+                callbacks.pop(pid)
+                break
+        completed(-1, TimeoutError(f"{method} callback timed out"))
+
+    timer = add_timer(timed_out, 2, False)
     boss.run_background_process(
         [_busctl, "--user", "--timeout=1", "call", "org.fcitx.Fcitx5", "/rime",
          "org.fcitx.Fcitx.Rime1", method, *args],
@@ -82,7 +98,7 @@ def _call(boss, method, args, callback):
     )
 
 
-def _apply(boss):
+def _apply(boss, *, retry=True):
     global _busy, _pending, _context
     if _busy or not _pending:
         return
@@ -100,18 +116,24 @@ def _apply(boss):
     _busy = True
     revision = _revision
 
-    def finish(*_):
-        global _busy
+    def finish(ok=True, *_):
+        global _busy, _pending, _context
         _busy = False
+        if not ok:
+            _context = None
         if _pending:
             _apply(boss)
+        elif not ok and retry:
+            # Recheck the current window once, even if no new event arrived.
+            _pending = True
+            _apply(boss, retry=False)
 
     def queried(ok, result):
         global _context
         # A newer command or focus event supersedes this query.
         if not ok or revision != _revision or _target(boss) != target:
             _context = None
-            finish()
+            finish(ok)
         elif result not in ("b true", "b false") or (result == "b true") == target:
             finish()
         else:

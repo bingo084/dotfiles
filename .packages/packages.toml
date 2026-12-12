@@ -47,7 +47,6 @@ firefox.addons.firefox-i18n-zh-cn = {}
 fish = {}
 fzf = {}
 fzf-tab-git = {}
-gemini-cli = {}
 git = {}
 git-delta = {}
 github-cli = {}
@@ -79,7 +78,6 @@ mesa.when = "intel-gpu"
 mihomo = {}
 mission-center.note = "System monitor"
 monique.note = "Output management"
-mpv = {}
 nautilus.addons.gst-thumbnailers.note = "Video thumbnails and audio cover art"
 neovim.addons.tree-sitter-cli = {}
 network-manager-applet.note = "Network"
@@ -100,7 +98,6 @@ nvidia-open-dkms = {
   addons = { libva-nvidia-driver = {}, nvidia-prime = {}, nvidia-settings = {} },
 }
 openai-codex.addons.openai-codex-voice = {}
-opencode = {}
 otf-apple-pingfang = {}
 pacman-contrib.note = "Contributed scripts and tools for pacman systems (pactree, checkupdates, etc.)"
 paru = {}

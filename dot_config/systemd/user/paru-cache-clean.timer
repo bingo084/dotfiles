@@ -1,0 +1,9 @@
+[Unit]
+Description=Clean the Paru cache weekly
+
+[Timer]
+OnCalendar=weekly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

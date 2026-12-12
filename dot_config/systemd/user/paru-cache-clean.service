@@ -1,0 +1,10 @@
+[Unit]
+Description=Prune old Paru packages and downloads
+ConditionPathIsDirectory=%C/paru/clone
+ConditionFileIsExecutable=/usr/bin/paccache
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.config/paru/clean-cache.py --apply
+Nice=19
+NoNewPrivileges=yes

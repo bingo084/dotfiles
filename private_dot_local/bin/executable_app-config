@@ -89,8 +89,12 @@ commit_configs() {
         git commit --only -m 'chore(dotfiles): sync application configs' -- "${paths[@]}"
     fi
 
-    # Retry a previously failed push even when there are no new file changes.
+    # Skip only a known match so a failed push is retried even without new changes.
     if $push; then
+        if target=$(git rev-parse --verify --quiet '@{push}') &&
+            [[ $target == "$(git rev-parse HEAD)" ]]; then
+            return 0
+        fi
         git push
     fi
 }

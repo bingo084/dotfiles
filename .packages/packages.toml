@@ -61,14 +61,6 @@ grub = {
 }
 gvfs-mtp.note = "MTP support for file managers"
 hugo = {}
-hyprland.addons = {
-  hdrop-git = {},
-  hyprpicker = {},
-  hyprshutdown = {},
-  scdoc.note = "Build hdrop documentation",
-  socat.note = "Monitor hyprland sock",
-  xdg-desktop-portal-hyprland = {},
-}
 inotify-tools.note = "For app-config watch and grub-btrfsd"
 intel-media-driver.when = "intel-gpu"
 intel-ucode.when = "intel-cpu"
@@ -117,7 +109,7 @@ pipewire-alsa.note = "Low-latency audio/video router and processor - ALSA config
 pipewire-audio.note = "Low-latency audio/video router and processor - Audio support"
 pipewire-pulse.note = "Low-latency audio/video router and processor - PulseAudio replacement"
 pkgstats = {}
-playerctl.note = "Media keys in Niri and Hyprland"
+playerctl.note = "Media keys in Niri"
 polkit-kde-agent.note = "Authentication agent"
 power-profiles-daemon.note = "Power management"
 python.note = "pkgs and the package installation hook"

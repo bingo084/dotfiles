@@ -2,10 +2,6 @@
     type = "git-repo"
     url = "https://github.com/bingo084/nvim-config.git"
     refreshPeriod = "12h"
-["bin"]
-    type = "git-repo"
-    url = "https://github.com/bingo084/script.git"
-    refreshPeriod = "168h"
 [".config/bat/themes"]
     type = "archive"
     urls = [

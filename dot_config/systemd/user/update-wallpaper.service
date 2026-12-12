@@ -5,6 +5,6 @@ Requisite=graphical-session.target
 
 [Service]
 Type=oneshot
-ExecStart=%h/bin/updatewal
+ExecStart=%h/.local/bin/updatewal
 TimeoutStartSec=6min
 Slice=background-graphical.slice

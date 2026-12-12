@@ -1,0 +1,115 @@
+#!/bin/bash
+set -euo pipefail
+
+# Let systemd serialize manual requests and timer runs against the same queue.
+main_pid=$(systemctl --user show update-wallpaper.service -p MainPID --value)
+if [[ "$main_pid" != "$$" ]]; then
+    exec systemctl --user start --no-block update-wallpaper.service
+fi
+
+api_url="https://wallhaven.cc/api/v1/search?categories=100&purity=100&sorting=toplist&topRange=3M&order=desc&atleast=3840x2160&ratios=16x9&q=-%22video%20games%22%20-%22digital%20art%22"
+wallpaper_dir="$HOME/Pictures/wallpapers"
+image_path="$HOME/.cache/wallpaper.jpg"
+info_path="${image_path%/*}/wallpaper.json"
+pool_size=24
+
+mkdir -p -- "$wallpaper_dir" "${image_path%/*}"
+work_dir=$(mktemp -d "$wallpaper_dir/.updatewal.XXXXXX")
+tmp_image=$(mktemp "${image_path}.XXXXXX")
+tmp_info=$(mktemp "${info_path}.XXXXXX")
+trap 'rm -f -- "$tmp_image" "$tmp_info"; rm -rf -- "$work_dir"' EXIT
+trap 'exit 1' HUP INT TERM
+applied=0
+consumed_name=""
+
+apply_image() {
+    local image=$1 errors
+    cp -- "$image" "$tmp_image"
+    # Decode all pixels, but skip JPEG metadata that can contain malformed XML.
+    if ! errors=$(magick -define profile:skip=APP "$tmp_image" null: 2>&1) || [[ -n "$errors" ]]; then
+        rm -- "$image"
+        printf 'updatewal: deleted invalid %s\n%s\n' "${image##*/}" "$errors" >&2
+        return 0
+    fi
+    if [[ "${image##*/}" =~ ^wallhaven-([a-z0-9]{6})\.(jpg|png)$ ]]; then
+        jq -n --arg id "${BASH_REMATCH[1]}" --arg filename "${image##*/}" \
+            '{id: $id, filename: $filename, url: ("https://wallhaven.cc/w/" + $id),
+              path: ("https://w.wallhaven.cc/full/" + $id[0:2] + "/" + $filename)}' > "$tmp_info"
+    else
+        jq -n --arg filename "${image##*/}" '{filename: $filename}' > "$tmp_info"
+    fi
+    mv -f -- "$tmp_image" "$image_path"
+    # Matugen can report a failed wallpaper command while returning exit status 0.
+    if ! errors=$(matugen image "$image_path" --source-color-index 0 -m light 2>&1) || [[ -n "$errors" ]]; then
+        printf 'updatewal: Matugen reported a problem; keeping source\n%s\n' "$errors" >&2
+        return 1
+    fi
+    mv -f -- "$tmp_info" "$info_path"
+    rm -- "$image"
+    consumed_name=${image##*/}
+    applied=1
+    echo "updatewal: displayed and consumed $consumed_name"
+}
+
+# Skip invalid images and consume the oldest usable image before any network work.
+mapfile -d '' -t images < <(
+    find "$wallpaper_dir" -maxdepth 1 -type f \
+        \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) \
+        -printf '%T@ %p\0' | sort -z -n
+)
+pool_count=${#images[@]}
+for entry in "${images[@]}"; do
+    apply_image "${entry#* }"
+    pool_count=$((pool_count - 1))
+    if ((applied)); then break; fi
+done
+if ((pool_count >= pool_size)); then exit 0; fi
+
+# Refill for at most five minutes; leave any remaining deficit for the next run.
+deadline=$((SECONDS + 300))
+fetch() {
+    local remaining=$((deadline - SECONDS))
+    ((remaining > 0)) || return 1
+    curl -fLsS --connect-timeout 5 --max-time "$((remaining < 60 ? remaining : 60))" "$@"
+}
+
+if ! first_page=$(fetch "$api_url") ||
+    ! last_page=$(jq -er '.meta.last_page | numbers | select(. > 0 and . == floor)' <<< "$first_page"); then
+    echo "updatewal: API unavailable; keeping current wallpaper and queue" >&2
+    exit 0
+fi
+
+for page in $(shuf -i "1-$last_page"); do
+    if ((SECONDS >= deadline)); then break; fi
+    if ((page == 1)); then
+        response=$first_page
+    elif ! response=$(fetch "${api_url}&page=$page"); then
+        continue
+    fi
+
+    while IFS= read -r image_url; do
+        if ((SECONDS >= deadline)); then break; fi
+        [[ "$image_url" == https://w.wallhaven.cc/full/* ]] || continue
+        name=${image_url##*/}
+        [[ "$name" =~ ^wallhaven-[a-z0-9]{6}\.(jpg|png)$ ]] || continue
+        image="$wallpaper_dir/$name"
+        [[ -e "$image" || "$name" == "$consumed_name" ]] && continue
+
+        if ! fetch --output "$work_dir/image" "$image_url"; then continue; fi
+        if ! errors=$(magick -define profile:skip=APP "$work_dir/image" null: 2>&1) || [[ -n "$errors" ]]; then
+            printf 'updatewal: skipped invalid %s\n%s\n' "$name" "$errors" >&2
+            continue
+        fi
+        mv -- "$work_dir/image" "$image"
+        pool_count=$((pool_count + 1))
+        echo "updatewal: queued $name ($pool_count/$pool_size)"
+
+        # With an empty queue, display the first valid download immediately.
+        if ((applied == 0)); then
+            apply_image "$image"
+            pool_count=$((pool_count - 1))
+        fi
+        if ((pool_count >= pool_size)); then exit 0; fi
+    done < <(jq -r '.data[].path' <<< "$response" | shuf)
+done
+echo "updatewal: queue contains $pool_count/$pool_size images; will refill next run"

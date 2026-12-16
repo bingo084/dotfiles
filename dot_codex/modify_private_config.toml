@@ -1,0 +1,34 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- $settings := `
+model_reasoning_effort = "high"
+approvals_reviewer = "auto_review"
+service_tier = "default"
+web_search = "indexed"
+cli_auth_credentials_store = "keyring"
+
+[notice]
+hide_rate_limit_model_nudge = true
+
+[tui]
+notification_method = "osc777"
+status_line = ["model-with-reasoning", "five-hour-limit", "weekly-limit", "context-remaining", "current-dir"]
+theme = "catppuccin-mocha"
+
+[tui.keymap.chat]
+interrupt_turn = "ctrl-["
+
+[memories]
+version = "v2"
+dedicated_tools = true
+
+[features]
+memories = true
+prevent_idle_sleep = true
+` | fromToml -}}
+{{- $current := .chezmoi.stdin | fromToml -}}
+{{- $merged := mergeOverwrite (deepCopy $current) $settings -}}
+{{- if deepEqual $current $merged -}}
+{{ .chezmoi.stdin }}
+{{- else -}}
+{{ $merged | toToml }}
+{{- end -}}

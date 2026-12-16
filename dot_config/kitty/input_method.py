@@ -17,7 +17,7 @@ _scheduled = False
 _warned = False
 _awaiting_prompt = set()
 _context = None
-_english_commands = {"lazygit", "lazydocker", "yazi", "fm", "btop", "htop", "fzf", "less", "man", "bat"}
+_english_commands = {"ssh", "lazygit", "lazydocker", "yazi", "fm", "btop", "htop", "fzf", "less", "man", "bat"}
 
 
 def _command_name(command):

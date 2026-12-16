@@ -48,6 +48,4 @@ def handle_result(args, result, target_window_id, boss):
         "--last",
         "--cd",
         cwd,
-        "-c",
-        "tui.fullscreen_transcript=true",
     )

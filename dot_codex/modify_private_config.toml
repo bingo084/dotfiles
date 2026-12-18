@@ -1,6 +1,5 @@
 {{- /* chezmoi:modify-template */ -}}
 {{- $settings := `
-model_reasoning_effort = "high"
 approvals_reviewer = "auto_review"
 service_tier = "default"
 web_search = "indexed"

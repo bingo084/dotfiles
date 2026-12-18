@@ -2,16 +2,6 @@
     type = "git-repo"
     url = "https://github.com/bingo084/nvim-config.git"
     refreshPeriod = "12h"
-[".config/bat/themes"]
-    type = "archive"
-    urls = [
-        "https://github.com/catppuccin/bat/archive/main.zip",
-        "https://gh-proxy.com/https://github.com/catppuccin/bat/archive/main.zip",
-        "https://ghproxy.net/https://github.com/catppuccin/bat/archive/main.zip",
-    ]
-    stripComponents = 2
-    include = ["*/themes/*"]
-    refreshPeriod = "168h"
 [".config/btop/themes"]
     type = "archive"
     urls = [

@@ -57,7 +57,7 @@ abbr -a lg lazygit
 abbr -a ld lazydocker
 if command -q bat
     abbr -a cat bat
-    set -gx MANPAGER "sh -c 'col -bx | bat -p -lman'"
+    set -gx MANPAGER "bat -plman"
 end
 if command -q eza
     abbr -a ls 'eza --icons=auto'

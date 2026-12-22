@@ -5,6 +5,7 @@ import shlex
 import shutil
 import sys
 import tempfile
+from typing import NamedTuple
 
 from kitty.fast_data_types import add_timer, current_focused_os_window_id, remove_timer
 from kitty.utils import log_error
@@ -30,30 +31,41 @@ def _command_name(command):
     return os.path.basename(words[0]) if words else ""
 
 
-def _target(boss):
+class Context(NamedTuple):
+    window_id: int
+    scene: str
+    ascii_mode: bool
+
+
+def _active_context(boss) -> Context | None:
+    """Identify the scene separately from its preferred language."""
     window = boss.active_window
     if window is None or window.destroyed or window.os_window_id != current_focused_os_window_id():
         return None
+
     argv = window.child.argv
     # Kitty's confirmation dialog is a UI kitten, not a shell command.
     if argv and ((os.path.basename(argv[0]) == "kitten" and argv[1:2] == ["ask"])
                  or ("+runpy" in argv and "ask" in argv and "--type=yesno" in argv)):
-        return True
+        return Context(window.id, "kitty:ask", True)
+
     if "IS_NVIM" in window.user_vars:
-        context = window.user_vars.get("NVIM_MODE", "normal")
-        return {"normal": True, "codex": False}.get(context)
+        mode = window.user_vars.get("NVIM_MODE", "normal")
+        if mode in ("normal", "codex"):
+            return Context(window.id, f"nvim:{mode}", mode == "normal")
+        return None
+
     if window.last_cmd_output_start_time:
         command = _command_name(window.last_cmd_cmdline)
     else:
         # Also handle programs launched directly as `kitty lazygit`, without a shell.
-        command = os.path.basename(window.child.argv[0]).lstrip("-") if window.child.argv else ""
+        command = os.path.basename(argv[0]).lstrip("-") if argv else ""
         # Command-end arrives before Fish finishes drawing its next prompt.
         if window.at_prompt or command in ("fish", "bash", "zsh", "sh"):
-            return True
-    if command == "codex":
-        return False
-    if command in _english_commands:
-        return True
+            return Context(window.id, "prompt", True)
+
+    if command == "codex" or command in _english_commands:
+        return Context(window.id, command, command != "codex")
     return None
 
 
@@ -103,16 +115,16 @@ def _apply(boss, *, retry=True):
     if _busy or not _pending:
         return
     _pending = False
-    window = boss.active_window
-    target = _target(boss)
-    context = (window.id, target) if window is not None and target is not None else None
+    context = _active_context(boss)
+    # Preserve manual changes until the user leaves this scene.
     if context == _context:
         return
     _context = context
-    if window is not None and target is not None:
-        _awaiting_prompt.discard(window.id)
-    if target is None:
+    if context is None:
         return
+
+    _awaiting_prompt.discard(context.window_id)
+    target = context.ascii_mode
     _busy = True
     revision = _revision
 
@@ -131,7 +143,7 @@ def _apply(boss, *, retry=True):
     def queried(ok, result):
         global _context
         # A newer command or focus event supersedes this query.
-        if not ok or revision != _revision or _target(boss) != target:
+        if not ok or revision != _revision or _active_context(boss) != context:
             _context = None
             finish(ok)
         elif result not in ("b true", "b false") or (result == "b true") == target:

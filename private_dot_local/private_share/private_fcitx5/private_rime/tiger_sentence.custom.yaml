@@ -5,7 +5,8 @@ patch:
   engine/processors/@5: null
   engine/processors/@before 2: key_binder
 
-  # 芝士 v0.3.29，按索引从后往前移除 Ctrl+Y、Ctrl+P、Shift+Tab、Tab。
+  # 芝士 v0.3.29，按索引从后往前移除 Ctrl+.、Ctrl+Y、Ctrl+P、Shift+Tab、Tab。
+  key_binder/bindings/@13: null
   key_binder/bindings/@12: null
   key_binder/bindings/@7: null
   key_binder/bindings/@1: null

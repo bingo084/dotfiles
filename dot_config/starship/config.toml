@@ -173,7 +173,7 @@ symbol = " "
 
 [sudo]
 format = "[$symbol]($style)"
-symbol = "󱦚 "
+symbol = " "
 style = "bold red"
 disabled = false
 

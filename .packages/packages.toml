@@ -98,7 +98,6 @@ nvidia-open-dkms = {
   addons = { libva-nvidia-driver = {}, nvidia-prime = {}, nvidia-settings = {} },
 }
 openai-codex.addons.openai-codex-voice = {}
-otf-apple-pingfang = {}
 pacman-contrib.note = "Contributed scripts and tools for pacman systems (pactree, checkupdates, etc.)"
 paru = {}
 pavucontrol.note = "Simple GTK volume control tool (\"mixer\") for PulseAudio."
@@ -136,7 +135,6 @@ tldr = {}
 tokei = {}
 trash-cli = {}
 ttf-droid = {}
-ttf-jetbrains-mono-nerd = {}
 ttf-maplemononl-nf-cn = {}
 ttf-sarasa-gothic = {}
 typst = {}

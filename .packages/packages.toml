@@ -2,6 +2,7 @@
 
 android-tools.note = "ADB command (adb, fastboot, etc.)"
 android-udev.note = "Mount device"
+apple_cursor = {}
 archlinuxcn-keyring.note = "Package signing keys for the Arch Linux CN repository"
 atuin = {}
 awww.note = "Wallpaper"
@@ -9,7 +10,6 @@ base.note = "Base Arch Linux system"
 base-devel.note = "Basic tools to build Arch Linux packages"
 bat = {}
 blueman.note = "Bluetooth"
-breeze-cursors = {}
 brightnessctl = {}
 btop = {}
 btrfs-progs = {

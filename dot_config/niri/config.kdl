@@ -216,7 +216,8 @@ environment {
 }
 
 cursor {
-    xcursor-theme "breeze_cursors"
+    xcursor-theme "macOS"
+    xcursor-size 28
 }
 
 hotkey-overlay {

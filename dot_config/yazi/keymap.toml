@@ -20,7 +20,7 @@ prepend_keymap = [
 
 prepend_keymap = [{ on = "q", run = "close", desc = "Close spot" }]
 
-[completion]
+[cmp]
 
 prepend_keymap = [
   { on = ["<C-e>"], run = "close", desc = "Cancel completion" },

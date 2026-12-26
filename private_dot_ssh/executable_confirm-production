@@ -1,0 +1,4 @@
+#!/usr/bin/bash
+exec 2>/dev/null </dev/tty >/dev/tty 2>&1 || exit 1
+printf '\n\033[1;33;41m ⚠ 生产环境警告 ⚠ \033[0m\n登录身份: %s\n目标主机: %s\n' "$1" "$2"
+read -r -p "确认登录生产环境？输入 YES 继续: " answer && [[ "$answer" == YES ]]

@@ -1,13 +1,15 @@
 [Unit]
 Description=Display the oldest queued wallpaper
-Wants=awww.service matugen.service
-After=graphical-session.target awww.service matugen.service
+Wants=awww.service
+After=graphical-session.target awww.service
+Before=matugen.service quickshell.service
 PartOf=graphical-session.target
 OnSuccess=wallpaper-refill.service
 
 [Service]
 Type=oneshot
 ExecStart=%h/.local/bin/wallpaper-switch
+ExecStartPost=%h/.local/bin/matugen-colors
 Slice=background-graphical.slice
 
 [Install]

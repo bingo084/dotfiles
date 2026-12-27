@@ -14,10 +14,18 @@ mkdir -p "$HOME/.cache"
 cd "$HOME/.cache"
 # awww remembers the supplied path for login and hotplug.
 cp -- "$queue/$name" wallpaper.jpg.new
-mv -f wallpaper.jpg.new wallpaper.jpg
-awww img --transition-type any --transition-fps 255 "$HOME/.cache/wallpaper.jpg"
+mv --backup=simple --suffix=.old wallpaper.jpg.new wallpaper.jpg
+if ! awww img --transition-type any --transition-fps 255 "$HOME/.cache/wallpaper.jpg"; then
+    # Keep the queued image for retry and use the previous palette.
+    if [[ -f wallpaper.jpg.old ]]; then
+        mv -f wallpaper.jpg.old wallpaper.jpg
+    else
+        rm -- wallpaper.jpg
+    fi
+    exit 0
+fi
+rm -f wallpaper.jpg.old
 jq -n --arg id "$id" --arg filename "$name" \
     '{id: $id, filename: $filename, url: ("https://wallhaven.cc/w/" + $id),
       path: ("https://w.wallhaven.cc/full/" + $id[0:2] + "/" + $filename)}' > wallpaper.json
-systemctl --user reload matugen.service
 rm -- "$queue/$name"

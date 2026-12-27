@@ -51,7 +51,7 @@ for page in $(shuf -i "1-$last_page"); do
         images=(wallhaven-*)
 
         # The first download should appear without waiting for the next timer.
-        if [[ ! -f "$HOME/.cache/wallpaper.jpg" ]]; then
+        if ((${#images[@]} == 1)) && [[ ! -f "$HOME/.cache/wallpaper.jpg" ]]; then
             systemctl --user start wallpaper-switch.service
         fi
         if ((${#images[@]} >= pool_size)); then exit 0; fi

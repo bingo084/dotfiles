@@ -54,6 +54,7 @@ gnome-keyring.note = "Stores passwords and encryption keys"
 go = {}
 google-chrome = {}
 gptfdisk.note = "Inspect, edit, and repair GPT partition tables"
+greetd.note = "Login manager with agreety"
 grub = {
   note = "Bootloader",
   addons = { efibootmgr.note = "Manage UEFI boot entries" },
@@ -125,7 +126,6 @@ rbw = {
 }
 rust = {}
 scrcpy.note = "Android real-time screencast control tool"
-sddm.note = "Login manager"
 seahorse.note = "Keyring manager and sudo askpass"
 sof-firmware.note = "Sound Open Firmware"
 splayer-next = {}

@@ -14,6 +14,12 @@ exec 9>"$XDG_RUNTIME_DIR/matugen-colors.lock"
 flock 9
 mode=light
 if [[ $(dconf read "$key") == "'prefer-dark'" ]]; then mode=dark; fi
+if [[ ${1-} == --init && -s "$HOME/.config/niri/generated/colors.kdl" &&
+      -s "$HOME/.config/quickshell/config/colors.json" ]] &&
+    grep -Fxq "icon_theme=MacTahoe-$mode" "$HOME/.config/qt6ct/qt6ct.conf" 2>/dev/null; then
+  exit 0
+fi
+
 image="$HOME/.cache/wallpaper.jpg"
 if [[ -s "$image" ]] && matugen image "$image" --source-color-index 0 -m "$mode"; then
   exit 0

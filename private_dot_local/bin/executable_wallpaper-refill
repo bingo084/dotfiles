@@ -1,0 +1,59 @@
+#!/bin/bash
+set -euo pipefail
+
+api_url="https://wallhaven.cc/api/v1/search?categories=100&purity=100&sorting=toplist&topRange=3M&order=desc&atleast=3840x2160&ratios=16x9&q=-%22video%20games%22%20-%22digital%20art%22"
+pool_size=24
+mkdir -p "$HOME/Pictures/wallpapers"
+cd "$HOME/Pictures/wallpapers"
+shopt -s nullglob
+images=(wallhaven-*)
+if ((${#images[@]} >= pool_size)); then exit 0; fi
+
+current=$(jq -r '.filename // empty' "$HOME/.cache/wallpaper.json" 2>/dev/null || true)
+tmp=$(mktemp .refill.XXXXXX)
+trap 'rm -f -- "$tmp"' EXIT
+
+# Refill for at most five minutes; leave any remaining deficit for the next run.
+deadline=$((SECONDS + 300))
+fetch() {
+    local remaining=$((deadline - SECONDS))
+    ((remaining > 0)) || return 1
+    curl -fLsS --connect-timeout 5 --max-time "$((remaining < 60 ? remaining : 60))" "$@"
+}
+
+if ! first_page=$(fetch "$api_url") ||
+    ! last_page=$(jq -er '.meta.last_page | numbers | select(. > 0 and . == floor)' <<< "$first_page"); then
+    echo "wallpaper-refill: API unavailable; keeping current wallpaper and queue" >&2
+    exit 0
+fi
+
+for page in $(shuf -i "1-$last_page"); do
+    if ((SECONDS >= deadline)); then break; fi
+    if ((page == 1)); then
+        response=$first_page
+    elif ! response=$(fetch "${api_url}&page=$page"); then
+        continue
+    fi
+
+    while IFS= read -r image_url; do
+        if ((SECONDS >= deadline)); then break; fi
+        [[ "$image_url" == https://w.wallhaven.cc/full/* ]] || continue
+        name=${image_url##*/}
+        [[ "$name" =~ ^wallhaven-[a-z0-9]{6}\.(jpg|png)$ ]] || continue
+        [[ -e "$name" || "$name" == "$current" ]] && continue
+
+        if ! fetch --output "$tmp" "$image_url"; then continue; fi
+        if ! errors=$(magick -define profile:skip=APP "$tmp" null: 2>&1) || [[ -n "$errors" ]]; then
+            printf 'wallpaper-refill: skipped invalid %s\n%s\n' "$name" "$errors" >&2
+            continue
+        fi
+        mv -- "$tmp" "$name"
+        images=(wallhaven-*)
+
+        # The first download should appear without waiting for the next timer.
+        if [[ ! -f "$HOME/.cache/wallpaper.jpg" ]]; then
+            systemctl --user start wallpaper-switch.service
+        fi
+        if ((${#images[@]} >= pool_size)); then exit 0; fi
+    done < <(jq -r '.data[].path' <<< "$response" | shuf)
+done

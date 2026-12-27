@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+
+queue="$HOME/Pictures/wallpapers"
+mkdir -p "$queue"
+# Downloads are validated before they enter the queue.
+mapfile -t images < <(find "$queue" -maxdepth 1 -type f -name 'wallhaven-*' -printf '%T@ %f\n' | sort -n)
+if ((${#images[@]} == 0)); then exit 0; fi
+
+name=${images[0]#* }
+[[ "$name" =~ ^wallhaven-([a-z0-9]{6})\.(jpg|png)$ ]] || exit 1
+id=${BASH_REMATCH[1]}
+mkdir -p "$HOME/.cache"
+cd "$HOME/.cache"
+# awww remembers the supplied path for login and hotplug.
+cp -- "$queue/$name" wallpaper.jpg.new
+mv -f wallpaper.jpg.new wallpaper.jpg
+awww img --transition-type any --transition-fps 255 "$HOME/.cache/wallpaper.jpg"
+jq -n --arg id "$id" --arg filename "$name" \
+    '{id: $id, filename: $filename, url: ("https://wallhaven.cc/w/" + $id),
+      path: ("https://w.wallhaven.cc/full/" + $id[0:2] + "/" + $filename)}' > wallpaper.json
+systemctl --user reload matugen.service
+rm -- "$queue/$name"

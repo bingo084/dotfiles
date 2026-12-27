@@ -2,7 +2,8 @@
 Description=Quickshell desktop shell
 Documentation=https://quickshell.org/
 PartOf=graphical-session.target
-After=graphical-session.target
+Wants=matugen.service
+After=graphical-session.target matugen.service
 Requisite=graphical-session.target
 
 [Service]

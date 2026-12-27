@@ -1,0 +1,9 @@
+[Unit]
+Description=Refill the Wallhaven queue
+PartOf=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/wallpaper-refill
+TimeoutStartSec=6min
+Slice=background-graphical.slice

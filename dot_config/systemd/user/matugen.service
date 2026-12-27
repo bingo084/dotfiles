@@ -1,0 +1,10 @@
+[Unit]
+Description=Follow the desktop color scheme with Matugen
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStartPre=%h/.local/bin/matugen-colors
+ExecStart=%h/.local/bin/matugen-colors --watch
+ExecReload=%h/.local/bin/matugen-colors
+Restart=on-failure

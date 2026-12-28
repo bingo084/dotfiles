@@ -1,0 +1,5 @@
+[Icon Theme]
+Name=HiTahoe
+Comment=Prefer original application icons, then MacTahoe
+Inherits=UserOriginal,SystemOriginal,MacTahoe
+Directories=

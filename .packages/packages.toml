@@ -112,7 +112,6 @@ polkit-kde-agent.note = "Authentication agent"
 power-profiles-daemon.note = "Power management"
 python.note = "pkgs and the package installation hook"
 python-tomlkit.note = "TOML parser for pkgs"
-qt6ct.note = "Qt theme for the desktop session"
 quickshell.addons = {
   cava.note = "Media spectrum",
   iw.note = "Wi-Fi link information",

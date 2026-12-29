@@ -3,19 +3,24 @@ set -euo pipefail
 
 key=/org/gnome/desktop/interface/color-scheme
 if [[ ${1-} == --watch ]]; then
-  dconf watch "$key" | while read -r line; do
-    if [[ "$line" == "$key" ]]; then "$0"; fi
-  done
-  exit 0
+    dconf watch "$key" | while read -r line; do
+        if [[ $line == "$key" ]]; then "$0"; fi
+    done
+    exit 0
 fi
 
 # Wallpaper and preference changes can arrive together.
 exec 9>"$XDG_RUNTIME_DIR/matugen-colors.lock"
 flock 9
+if [[ ${1-} == --ensure && -s $HOME/.config/quickshell/config/colors.json ]]; then
+    exit 0
+fi
+
 mode=light
 if [[ $(dconf read "$key") == "'prefer-dark'" ]]; then mode=dark; fi
-image="$HOME/.cache/wallpaper.jpg"
-if [[ -s "$image" ]] && matugen image "$image" --source-color-index 0 -m "$mode"; then
-  exit 0
+image="$HOME/.cache/wallpaper/current.jpg"
+if [[ -s $image ]]; then
+    matugen image "$image" --source-color-index 0 -m "$mode"
+else
+    matugen color hex '#4285f4' -m "$mode"
 fi
-matugen color hex '#4285f4' -m "$mode"

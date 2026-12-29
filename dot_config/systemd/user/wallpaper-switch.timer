@@ -3,6 +3,7 @@ Description=Rotate the wallpaper every 30 minutes
 PartOf=graphical-session.target
 
 [Timer]
+OnActiveSec=30min
 OnUnitActiveSec=30min
 
 [Install]

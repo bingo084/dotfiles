@@ -1,9 +1,14 @@
 [Unit]
-Description=Refill the Wallhaven queue
+Description=Initialize the wallpaper and refill the Wallhaven queue
+Wants=awww.service matugen.service
+After=graphical-session.target awww.service matugen.service
 PartOf=graphical-session.target
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/wallpaper-refill
+ExecStart=%h/.local/bin/wallpaper refill
 TimeoutStartSec=6min
 Slice=background-graphical.slice
+
+[Install]
+WantedBy=graphical-session.target

@@ -61,6 +61,15 @@ commit_configs() {
 
     cd -- "$(chezmoi source-path)"
 
+    # Check before committing so an automatic push cannot include pending work.
+    if $push; then
+        if ! target=$(git rev-parse --verify --quiet '@{push}') ||
+            [[ $target != "$(git rev-parse HEAD)" ]]; then
+            printf 'Skipping push: HEAD differs from the push target or the target is unknown.\n'
+            push=false
+        fi
+    fi
+
     # A committed symlink declaration is the baseline for automatic sync.
     paths=()
     while IFS= read -r link; do
@@ -75,7 +84,7 @@ commit_configs() {
             git status --short --untracked-files=all -- "${paths[@]}"
         fi
         printf 'Only configurations with committed symlink declarations are included.\n'
-        $push && printf 'Would push the current branch, including other pending commits.\n'
+        $push && printf 'Would push only if a new configuration commit is created.\n'
         return 0
     fi
 
@@ -85,14 +94,13 @@ commit_configs() {
     fi
     if (( ${#paths[@]} == 0 )) || git diff --quiet HEAD -- "${paths[@]}"; then
         printf 'No reviewed application configuration changes.\n'
-    else
-        git commit --only -m 'chore(dotfiles): sync application configs' -- "${paths[@]}"
+        return 0
     fi
+    git commit --only -m 'chore(dotfiles): sync application configs' -- "${paths[@]}"
 
-    # Skip only a known match so a failed push is retried even without new changes.
     if $push; then
-        if target=$(git rev-parse --verify --quiet '@{push}') &&
-            [[ $target == "$(git rev-parse HEAD)" ]]; then
+        if [[ $(git show -s --format=%P HEAD) != "$target" ]]; then
+            printf 'Skipping push: branch changed during sync.\n'
             return 0
         fi
         git push
@@ -146,7 +154,7 @@ watch_configs() {
             done
             # Reuse the timer's service to serialize background commits and pushes.
             if ! systemctl --user start app-config-commit.service; then
-                printf 'Commit/push failed; the timer will retry.\n' >&2
+                printf 'Configuration sync failed. Check for unpushed commits.\n' >&2
             fi
         done
 }

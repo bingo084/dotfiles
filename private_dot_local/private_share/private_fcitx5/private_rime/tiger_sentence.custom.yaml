@@ -41,3 +41,5 @@ patch:
     - {accept: Control+Shift+numbersign, toggle: full_shape, when: always}
 
   tiger_sentence/option_defaults/emoji_cn: true
+  tiger_sentence/option_defaults/tiger_sentence_backspace_unit: code
+  tiger_sentence/option_defaults/tiger_sentence_correction_level: weak

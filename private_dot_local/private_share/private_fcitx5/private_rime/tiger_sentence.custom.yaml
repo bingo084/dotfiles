@@ -5,9 +5,9 @@ patch:
   engine/processors/@5: null
   engine/processors/@before 2: key_binder
 
-  # 芝士 v0.3.29，按索引从后往前移除 Ctrl+.、Ctrl+Y、Ctrl+P、Shift+Tab、Tab。
+  # 芝士 v0.3.32，按索引从后往前移除 Ctrl+.、Ctrl+Y、Ctrl+P、Shift+Tab、Tab。
+  key_binder/bindings/@14: null
   key_binder/bindings/@13: null
-  key_binder/bindings/@12: null
   key_binder/bindings/@7: null
   key_binder/bindings/@1: null
   key_binder/bindings/@0: null
@@ -41,5 +41,4 @@ patch:
     - {accept: Control+Shift+numbersign, toggle: full_shape, when: always}
 
   tiger_sentence/option_defaults/emoji_cn: true
-  tiger_sentence/option_defaults/tiger_sentence_backspace_unit: code
   tiger_sentence/option_defaults/tiger_sentence_correction_level: weak

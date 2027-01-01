@@ -5,6 +5,10 @@ service_tier = "default"
 web_search = "indexed"
 cli_auth_credentials_store = "keyring"
 
+[mcp_servers.atuin]
+command = "atuin"
+args = ["mcp"]
+
 [notice]
 hide_rate_limit_model_nudge = true
 
